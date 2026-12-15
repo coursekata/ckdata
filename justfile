@@ -10,13 +10,12 @@ _default:
 
 # Prepare development dependencies and install Git hooks; no AWS access.
 setup:
-    @for tool in rustup Rscript node npm actionlint gitleaks jq; do command -v "$tool" >/dev/null || { echo "Install $tool first; see docs/development.md" >&2; exit 1; }; done
+    @for tool in rustup Rscript actionlint gitleaks jq; do command -v "$tool" >/dev/null || { echo "Install $tool first; see docs/development.md" >&2; exit 1; }; done
     if [ -d r/src/rust/target ]; then cargo clean --manifest-path r/src/rust/Cargo.toml --target-dir r/src/rust/target; fi
     rustup component add rustfmt clippy
     uv sync --locked --group bindings --extra ibis --no-build-isolation-package ckdata
     cargo fetch --locked
     cargo fetch --locked --manifest-path r/src/rust/Cargo.toml
-    just _setup-repository-tools
     just _setup-r
     just _install-hooks
 
@@ -67,11 +66,6 @@ _setup-r:
     Rscript --vanilla -e 'if (!nzchar(Sys.getenv("R_LIBS"))) { dir.create(Sys.getenv("R_LIBS_USER"), recursive = TRUE, showWarnings = FALSE); .libPaths(c(Sys.getenv("R_LIBS_USER"), .libPaths())) }; if (!requireNamespace("pak", quietly = TRUE)) install.packages("pak", repos = "https://cloud.r-project.org"); pak::local_install_dev_deps("r", upgrade = FALSE, ask = FALSE, dependencies = c("all", "Config/Needs/development")); stopifnot(all(vapply(c("devtools", "lintr", "rcmdcheck", "rextendr", "roxygen2"), requireNamespace, logical(1), quietly = TRUE)))'
     R CMD INSTALL r
 
-_setup-repository-tools:
-    npm ci --ignore-scripts --prefix .github
-    npm rebuild node --prefix .github
-    PATH="$PWD/.github/node_modules/node/bin:$PATH" npm rebuild re2 --prefix .github
-
 _install-hooks:
     if command -v prek >/dev/null; then prek uninstall --hook-type pre-commit --hook-type pre-push; fi
     uv run --locked --only-group dev lefthook install
@@ -97,7 +91,6 @@ _lint-all fix: (_lint-repo fix) (_lint-python fix) (_lint-r fix) (_lint-rust fix
 _lint-repo fix:
     uv run --locked --only-group dev python scripts/repo-files.py lint
     actionlint .github/workflows/*.yml
-    npm run --prefix .github validate
 
 _lint-python fix:
     uv run --locked --only-group dev ruff check {{ if fix == "true" { "--fix --no-unsafe-fixes" } else { "" } }} scripts tests python

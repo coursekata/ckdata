@@ -7,7 +7,6 @@
   "enabledManagers": [
     "cargo",
     "pep621",
-    "npm",
     "custom.regex"
   ],
   "packageRules": [

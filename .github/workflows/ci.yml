@@ -72,19 +72,12 @@ jobs:
         run: |
           uv run --locked --only-group dev pytest tests/unit
 
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: .github/package-lock.json
-
       - name: Install repository checkers
         env:
           # renovate: datasource=github-releases depName=rhysd/actionlint
           ACTIONLINT_VERSION: v1.7.12
         run: |
           uv sync --locked --only-group dev
-          uv run --locked --only-group dev just _setup-repository-tools
           go install github.com/rhysd/actionlint/cmd/actionlint@"$ACTIONLINT_VERSION"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
           cargo fetch --locked
@@ -123,29 +116,14 @@ jobs:
           mv osv-scanner_linux_amd64 osv-scanner
           chmod +x osv-scanner
 
-      - name: Audit the lockfiles and installed Renovate validator
+      - name: Audit the lockfiles
         run: |
-          mkdir -p "$RUNNER_TEMP/npm-inventory"
-          touch "$RUNNER_TEMP/npm-inventory/user.npmrc" "$RUNNER_TEMP/npm-inventory/global.npmrc"
-          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npm-inventory/user.npmrc"
-          export NPM_CONFIG_GLOBALCONFIG="$RUNNER_TEMP/npm-inventory/global.npmrc"
-          export NPM_CONFIG_CACHE="$RUNNER_TEMP/npm-inventory/cache"
-          set +e
-          npm ls --all --json --prefix .github \
-            > "$RUNNER_TEMP/renovate-tree.json"
-          status=$?
-          set -e
-          if [ "$status" -gt 1 ]; then exit "$status"; fi
           set +e
           "$RUNNER_TEMP/osv-scanner" scan source \
             --lockfile Cargo.lock --lockfile r/src/rust/Cargo.lock --lockfile uv.lock \
-            --lockfile .github/package-lock.json \
             --no-call-analysis rust --no-resolve --all-packages --all-vulns \
-            --x-no-default-plugins --x-plugins rust/cargolock,python/uvlock,javascript/packagelockjson,javascript/packagejson \
-            --recursive --no-ignore \
-            --x-exclude 'g:**/*[sS][aA][gG][aA]*' \
-            --format json --output-file "$RUNNER_TEMP/dependency-osv-npm.json" \
-            .github/node_modules
+            --x-no-default-plugins --x-plugins rust/cargolock,python/uvlock \
+            --format json --output-file "$RUNNER_TEMP/dependency-osv.json"
           status=$?
           set -e
           # OSV uses 1 for findings; the full inventory is retained for review.
@@ -154,10 +132,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: dependency-osv-npm-inventory
-          path: |
-            ${{ runner.temp }}/dependency-osv-npm.json
-            ${{ runner.temp }}/renovate-tree.json
+          name: dependency-osv-inventory
+          path: ${{ runner.temp }}/dependency-osv.json
           if-no-files-found: error
           retention-days: 30
 
@@ -399,7 +375,7 @@ jobs:
       - name: Inventory all severities, including unfixed advisories
         run: |
           mkdir -p "$RUNNER_TEMP/dependency-inventory"
-          for lock in Cargo.lock r/src/rust/Cargo.lock uv.lock .github/package-lock.json; do
+          for lock in Cargo.lock r/src/rust/Cargo.lock uv.lock; do
             trivy fs --scanners vuln --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL \
               --include-dev-deps --ignore-unfixed=false --ignorefile '' --config '' \
               --list-all-pkgs --show-suppressed --exit-code 0 --no-progress \
@@ -408,7 +384,7 @@ jobs:
           done
       - name: Gate fixed HIGH and CRITICAL findings
         run: |
-          for lock in Cargo.lock r/src/rust/Cargo.lock uv.lock .github/package-lock.json; do
+          for lock in Cargo.lock r/src/rust/Cargo.lock uv.lock; do
             trivy fs --scanners vuln --severity HIGH,CRITICAL --include-dev-deps \
               --ignore-unfixed --ignorefile '' --config '' --exit-code 1 --no-progress "$lock"
           done

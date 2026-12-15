@@ -23,7 +23,7 @@ source tarball.
 
 Install [Just](https://just.systems/man/en/) 1.46 or later,
 [Rust through rustup](https://rustup.rs) 1.94.1 or later, R 4.2 or later,
-[uv](https://docs.astral.sh/uv/getting-started/installation/), Node.js/npm,
+[uv](https://docs.astral.sh/uv/getting-started/installation/),
 [Actionlint](https://github.com/rhysd/actionlint#installation),
 [Gitleaks](https://github.com/gitleaks/gitleaks#installing) and jq. Native builds
 also need the platform prerequisites in the installation guide. Put these
@@ -64,8 +64,6 @@ backups of unrelated hooks. Editors can invoke the native formatters on save;
 the repository has no editor-specific configuration.
 
 The uv development group pins Just, Lefthook, Ruff, Air and file checkers.
-`.github/package.json` and its lockfile own the Renovate validator and Node 24
-runtime. Setup installs that runtime locally and builds its regex dependency.
 [Dependency maintenance](../.github/dependency_policy.md) records update
 ownership, scanners and upstream constraints.
 
