@@ -2,7 +2,7 @@
 name = "ckdata-py"
 description = "Python interface to ckdata's shared Athena reader"
 repository = "https://github.com/coursekata/ckdata"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 publish = false
 license = "MIT"
