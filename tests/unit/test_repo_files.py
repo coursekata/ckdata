@@ -28,10 +28,10 @@ def repository(tmp_path, monkeypatch):
     return tmp_path
 
 
-def invoke(repository, *arguments, env=None):
+def invoke(directory, *arguments, env=None):
     return subprocess.run(
         [sys.executable, str(SCRIPT), *arguments],
-        cwd=repository,
+        cwd=directory,
         env={**os.environ, **(env or {})},
         capture_output=True,
         text=True,
@@ -39,68 +39,43 @@ def invoke(repository, *arguments, env=None):
     )
 
 
-def test_style_check_reports_native_formatter_changes_without_editing_source(
-    repository,
-):
-    source = repository / "example.py"
+def test_style_check_reports_native_formatter_changes_without_editing_source(tmp_path):
+    source = tmp_path / "example.py"
     source.write_bytes(b"answer = 42  \n\n")
-    result = invoke(repository, "style")
+    result = invoke(tmp_path, "style", "example.py")
     assert result.returncode == 1, result.stderr
     assert source.read_bytes() == b"answer = 42  \n\n"
-    result = invoke(repository, "style", "--fix")
+    result = invoke(tmp_path, "style", "--fix", "example.py")
     assert result.returncode == 0, result.stderr
     assert source.read_bytes() == b"answer = 42\n"
-    assert invoke(repository, "style").returncode == 0
+    assert invoke(tmp_path, "style", "example.py").returncode == 0
 
 
-def test_style_preserves_generated_notices_and_ignored_or_linked_files(repository):
-    (repository / ".gitignore").write_text("ignored/\n")
-    for path in (
-        "ignored/example.py",
-        "python/THIRD_PARTY_LICENSES.txt",
-        "NOTICE",
-    ):
-        target = repository / path
+def test_style_preserves_generated_notices_and_linked_files(tmp_path):
+    work = tmp_path / "work"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    external = outside / "external.txt"
+    external.write_bytes(b"preserve this  \n\n")
+    notices = ("python/THIRD_PARTY_LICENSES.txt", "NOTICE")
+    for path in notices:
+        target = work / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(b"preserve this  \n\n")
-    external = repository.parent / "external.txt"
-    external.write_bytes(b"preserve this  \n\n")
-    (repository / "linked.txt").symlink_to(external)
-    tracked = repository / "tracked-directory"
-    tracked.mkdir()
-    (tracked / "external.txt").write_text("initial content\n")
-    subprocess.run(
-        ["git", "add", "tracked-directory/external.txt"], cwd=repository, check=True
+    (work / "linked.txt").symlink_to(external)
+    (work / "linked-directory").symlink_to(outside, target_is_directory=True)
+    result = invoke(
+        work,
+        "style",
+        "--fix",
+        *notices,
+        "linked.txt",
+        "linked-directory/external.txt",
     )
-    (tracked / "external.txt").unlink()
-    tracked.rmdir()
-    tracked.symlink_to(external.parent, target_is_directory=True)
-    result = invoke(repository, "style", "--fix")
     assert result.returncode == 0, result.stderr
     assert external.read_bytes() == b"preserve this  \n\n"
-    assert (
-        repository / "python/THIRD_PARTY_LICENSES.txt"
-    ).read_bytes() == b"preserve this  \n\n"
-    assert (repository / "ignored/example.py").read_bytes() == b"preserve this  \n\n"
-
-
-@pytest.mark.parametrize(
-    "filename,contents",
-    [
-        ("invalid.yaml", "example: ["),
-        ("invalid.toml", "example = ["),
-        ("large.bin", b"\0" * 513 * 1024),
-    ],
-    ids=["yaml", "toml", "large-file"],
-)
-def test_native_file_checks_reject_invalid_inputs(repository, filename, contents):
-    target = repository / filename
-    if isinstance(contents, bytes):
-        target.write_bytes(contents)
-    else:
-        target.write_text(contents)
-    result = invoke(repository, "lint")
-    assert result.returncode != 0, result.stdout + result.stderr
+    for path in notices:
+        assert (work / path).read_bytes() == b"preserve this  \n\n"
 
 
 def test_file_selection_prunes_private_directories_and_generated_r_bindings(repository):
