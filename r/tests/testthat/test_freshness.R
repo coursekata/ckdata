@@ -12,13 +12,13 @@ test_that("daily boundaries use calendar days and refresh exactly at the schedul
     now <- as.POSIXct(names(cases)[i], tz = policy$tz)
     expected <- as.POSIXct(cases[[i]], tz = policy$tz)
     expect_equal(daily_boundary(policy, now), expected)
-    expect_true(saved_is_fresh(
+    expect_true(snapshot_is_fresh(
       list(info = list(fetched_at = as.numeric(expected))),
       policy,
       NULL,
       now
     ))
-    expect_false(saved_is_fresh(
+    expect_false(snapshot_is_fresh(
       list(info = list(fetched_at = as.numeric(expected) - 1)),
       policy,
       NULL,
@@ -42,21 +42,16 @@ test_that("skipped and repeated schedule times use the documented DST occurrence
   )
 })
 
-test_that("freshness follows collection, table, connection, option and environment precedence", {
+test_that("freshness follows collection, table, connection and option precedence", {
   fixture <- local_native_connection()
   local_lake_session(fixture$con)
-  environment <- daily_at("01:00", "UTC")
   application <- daily_at("02:00", "UTC")
   connection <- daily_at("03:00", "UTC")
   table <- daily_at("04:00", "UTC")
   collection <- daily_at("05:00", "UTC")
   withr::local_options(ckdata.freshness = NULL)
-  withr::local_envvar(c(
-    CKDATA_FRESHNESS_AT = "01:00",
-    CKDATA_FRESHNESS_TZ = "UTC"
-  ))
   query <- lake_tbl("types")
-  expect_identical(resolve_freshness(query, fixture$con, NULL), environment)
+  expect_null(resolve_freshness(query, fixture$con, NULL))
   withr::local_options(ckdata.freshness = application)
   expect_identical(resolve_freshness(query, fixture$con, NULL), application)
   fixture$con@state$freshness <- connection
@@ -140,42 +135,36 @@ test_that("invalid schedule configuration fails without silently changing polici
   }
   expect_error(daily_at("07:00", "invented/invalid"), "timezone")
   expect_error(check_freshness(25), "freshness")
-  withr::local_options(ckdata.freshness = NULL)
-  withr::local_envvar(c(
-    CKDATA_FRESHNESS_AT = "07:00",
-    CKDATA_FRESHNESS_TZ = NA
-  ))
-  expect_error(default_freshness(), "set both")
-  withr::local_options(ckdata.freshness = "always")
-  expect_identical(default_freshness(), "always")
+  withr::local_options(ckdata.freshness = "sometimes")
+  expect_error(default_freshness(), "freshness")
 })
 
 test_that("daily expiry reruns the query after the next boundary", {
-  fixture <- local_saved_tbl(data.frame(x = 1L))
+  fixture <- local_snapshot_tbl(data.frame(x = 1L))
   dir <- withr::local_tempdir()
   now <- as.POSIXct("2026-11-05 08:00:00", tz = "UTC")
   testthat::local_mocked_bindings(
-    saved_now = function() now,
+    snapshot_now = function() now,
     .package = "ckdata"
   )
   policy <- daily_at("07:00", "UTC")
-  first <- collect_saved(fixture$query, freshness = policy, dir = dir)
+  first <- collect_using_snapshot(fixture$query, freshness = policy, dir = dir)
   DBI::dbExecute(fixture$source, "INSERT INTO t VALUES (2)")
   now <- as.POSIXct("2026-11-06 06:59:59", tz = "UTC")
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir),
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir),
     first
   )
   now <- as.POSIXct("2026-11-06 07:00:00", tz = "UTC")
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir)$x,
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir)$x,
     1:2
   )
   expect_length(fixture$calls$queries, 2L)
 })
 
 test_that("cached revision checks refresh results only when the revision changes", {
-  fixture <- local_saved_tbl(data.frame(x = 1L))
+  fixture <- local_snapshot_tbl(data.frame(x = 1L))
   checks <- 0L
   revision <- "build-a"
   policy <- freshness_check(function(con) {
@@ -183,23 +172,23 @@ test_that("cached revision checks refresh results only when the revision changes
     revision
   })
   dir <- withr::local_tempdir()
-  first <- collect_saved(fixture$query, freshness = policy, dir = dir)
+  first <- collect_using_snapshot(fixture$query, freshness = policy, dir = dir)
   DBI::dbExecute(fixture$source, "INSERT INTO t VALUES (2)")
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir),
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir),
     first
   )
   expect_identical(checks, 1L)
   policy$revisions$reset()
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir),
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir),
     first
   )
   expect_identical(checks, 2L)
   revision <- "build-b"
   policy$revisions$reset()
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir)$x,
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir)$x,
     1:2
   )
   expect_length(fixture$calls$queries, 2L)
@@ -226,7 +215,7 @@ test_that("revision probe caching isolates contexts and can be disabled", {
 test_that("revision probes expire automatically and are shared across queries on one source", {
   now <- as.POSIXct("2026-11-05 08:00:00", tz = "UTC")
   testthat::local_mocked_bindings(Sys.time = function() now, .package = "base")
-  fixture <- local_saved_tbl(data.frame(x = 1L))
+  fixture <- local_snapshot_tbl(data.frame(x = 1L))
   checks <- 0L
   revision <- "build-a"
   policy <- freshness_check(
@@ -237,45 +226,55 @@ test_that("revision probes expire automatically and are shared across queries on
     every = 60
   )
   dir <- withr::local_tempdir()
-  first <- collect_saved(fixture$query, freshness = policy, dir = dir)
+  first <- collect_using_snapshot(fixture$query, freshness = policy, dir = dir)
   other <- dplyr::filter(fixture$query, x == 1L)
-  expect_identical(collect_saved(other, freshness = policy, dir = dir), first)
+  expect_identical(
+    collect_using_snapshot(other, freshness = policy, dir = dir),
+    first
+  )
   expect_identical(checks, 1L)
   DBI::dbExecute(fixture$source, "INSERT INTO t VALUES (2)")
   revision <- "build-b"
   now <- now + 59
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir),
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir),
     first
   )
   expect_identical(checks, 1L)
   now <- now + 2
   expect_identical(
-    collect_saved(fixture$query, freshness = policy, dir = dir)$x,
+    collect_using_snapshot(fixture$query, freshness = policy, dir = dir)$x,
     1:2
   )
-  expect_identical(collect_saved(other, freshness = policy, dir = dir), first)
+  expect_identical(
+    collect_using_snapshot(other, freshness = policy, dir = dir),
+    first
+  )
   expect_identical(checks, 2L)
   expect_length(fixture$calls$queries, 4L)
 })
 
 test_that("failed revision checks use stale data or warn and fetch without a revision", {
-  fixture <- local_saved_tbl(data.frame(x = 1L))
+  fixture <- local_snapshot_tbl(data.frame(x = 1L))
   dir <- withr::local_tempdir()
-  first <- collect_saved(
+  first <- collect_using_snapshot(
     fixture$query,
     freshness = function(con) "revision",
     dir = dir
   )
   check <- function(con) rlang::abort("synthetic metadata outage")
   expect_warning(
-    stale <- collect_saved(fixture$query, freshness = check, dir = dir),
-    class = "ckdata_saved_stale"
+    stale <- collect_using_snapshot(
+      fixture$query,
+      freshness = check,
+      dir = dir
+    ),
+    class = "ckdata_snapshot_stale"
   )
   expect_identical(stale, first)
   expect_length(fixture$calls$queries, 1L)
   expect_warning(
-    fresh <- collect_saved(
+    fresh <- collect_using_snapshot(
       fixture$query,
       freshness = check,
       dir = withr::local_tempdir()
@@ -285,7 +284,7 @@ test_that("failed revision checks use stale data or warn and fetch without a rev
   expect_identical(fresh, first)
   expect_length(fixture$calls$queries, 2L)
   expect_warning(
-    forced <- collect_saved(
+    forced <- collect_using_snapshot(
       fixture$query,
       freshness = check,
       refresh = TRUE,

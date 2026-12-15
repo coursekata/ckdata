@@ -32,9 +32,7 @@ collect(query)     # Run it and retrieve a tibble
 lake_query("SELECT 1 AS example")
 ```
 
-Use `collect_saved()` to reuse a local Parquet result until the source refreshes,
-or keep an indefinite snapshot for reproducibility. See the
-[usage guide](docs/usage.md#saved-results).
+Use `collect_using_snapshot()` to reuse a local Parquet snapshot until the source refreshes, or freeze one for reproducibility. See the [usage guide](docs/usage.md#snapshots).
 
 ### Python
 
@@ -51,7 +49,7 @@ result = ckdata.collect(query)  # Arrow Table
 ckdata.lake_query("SELECT 1 AS example")
 ```
 
-Python uses the same `collect_saved()` vocabulary for freshness and snapshots.
+Python uses the same `collect_using_snapshot()` vocabulary for freshness and snapshots.
 See the [usage guide](docs/usage.md#queries-in-python) for dataframe conversions.
 
 Empty results retain their column types. Results do not guarantee row order
@@ -60,7 +58,7 @@ across Athena's output files; sort after retrieval when local order matters.
 ## Documentation
 
 - [Installation and configuration](docs/installation.md)
-- [Usage, saved results and query behavior](docs/usage.md)
+- [Usage, snapshots and query behavior](docs/usage.md)
 - [Development, testing and releases](docs/development.md)
 
 R function reference is available through `help(package = "ckdata")`.

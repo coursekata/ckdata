@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import ckdata
 import pyarrow as pa
 import pytest
-from ckdata import _native, _settings
+from ckdata import _native, _settings, _snapshot
 from ckdata._connection import Connection
 
 
@@ -65,6 +65,7 @@ def isolated_options(monkeypatch, request):
         if name.startswith(("CKDATA_", "CK_DATALAKE_", "AWS_")):
             monkeypatch.delenv(name)
     monkeypatch.setattr(_settings, "_defaults", {})
+    monkeypatch.setattr(_snapshot, "_no_freshness_warned", False)
     token = _settings._local.set(())
 
     def no_aws(*args, **kwargs):

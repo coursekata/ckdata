@@ -66,10 +66,11 @@ single_string <- function(x, name, call = rlang::caller_env()) {
 #' @param output_location Optional S3 result prefix, or `CKDATA_OUTPUT_LOCATION`.
 #'   Enforced workgroup settings take precedence. Otherwise this overrides the
 #'   workgroup's location, or supplies one when it is missing.
-#' @param freshness Optional default policy for [collect_saved()] on this
+#' @param freshness Optional default policy for [collect_using_snapshot()] on this
 #'   connection. NULL inherits application defaults at collection time.
 #' @param login Allow AWS SSO browser sign-in when credentials require it.
-#'   Defaults to option `ckdata.login`, or `interactive()` when unset.
+#'   Defaults to option `ckdata.login`, then `CKDATA_LOGIN`, or `interactive()`
+#'   when both are unset.
 #'   FALSE fails immediately without starting login. TRUE permits one login
 #'   per top-level connection, query or fetch. Requires AWS CLI v2; existing credentials and
 #'   non-SSO authentication do not require it.
@@ -96,7 +97,9 @@ methods::setMethod(
     region = config_env("CKDATA_REGION"),
     role_arn = config_env("CKDATA_ROLE_ARN"),
     freshness = NULL,
-    login = getOption("ckdata.login", rlang::is_interactive()),
+    login = getOption("ckdata.login") %||%
+      config_flag("CKDATA_LOGIN") %||%
+      rlang::is_interactive(),
     output_location = config_env("CKDATA_OUTPUT_LOCATION"),
     sso_start_url = NULL,
     sso_region = NULL,
@@ -132,7 +135,7 @@ methods::setMethod(
     profile <- auth$profile
     if (rlang::is_null(workgroup)) {
       rlang::abort(
-        "ckdata: set CKDATA_WORKGROUP, option ckdata.workgroup, or the workgroup connection argument; CK_DATALAKE_WORKGROUP remains supported"
+        "ckdata: set CKDATA_WORKGROUP, option ckdata.workgroup, or the workgroup connection argument"
       )
     }
     workgroup <- single_string(workgroup, "workgroup")

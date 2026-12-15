@@ -8,12 +8,13 @@ local_native_connection <- function(env = rlang::caller_env()) {
   calls$metadata <- 0L
   calls$metadata_args <- list()
   calls$account <- "000000000000"
+  calls$arn <- "arn:aws:iam::000000000000:role/synthetic"
   calls$connections <- list()
   info <- function(object) {
     list(
       open = TRUE,
       account = calls$account,
-      arn = "arn:aws:iam::000000000000:role/synthetic",
+      arn = calls$arn,
       region = "us-west-2",
       workgroup = "synthetic",
       schema = "fixture"

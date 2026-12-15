@@ -6,24 +6,20 @@
 \description{
 Connection arguments take precedence over configuration. \code{ckdata.workgroup}
 and \code{ckdata.schema} options take precedence over their environment settings.
-The canonical environment names and compatibility aliases are:
+The environment names are \code{CKDATA_PROFILE}, \code{CKDATA_REGION},
+\code{CKDATA_WORKGROUP}, \code{CKDATA_SCHEMA}, \code{CKDATA_ROLE_ARN} and
+\code{CKDATA_OUTPUT_LOCATION}.
 }
 \details{
-\tabular{ll}{
-   Canonical \tab Legacy R package alias \cr
-   \code{CKDATA_PROFILE} \tab \code{CK_DATALAKE_INTERNAL_PROFILE} \cr
-   \code{CKDATA_REGION} \tab \code{CK_DATALAKE_REGION} \cr
-   \code{CKDATA_WORKGROUP} \tab \code{CK_DATALAKE_WORKGROUP} \cr
-   \code{CKDATA_SCHEMA} \tab \code{CK_DATALAKE_SCHEMA} \cr
-   \code{CKDATA_ROLE_ARN} \tab \code{CK_DATALAKE_ROLE_ARN} \cr
-   \code{CKDATA_OUTPUT_LOCATION} \tab \code{CK_DATALAKE_S3_STAGING_DIR} \cr
-}
-
-
-A nonempty canonical variable takes precedence over its legacy alias.
 Empty and absent variables both count as unset on every platform. To bypass
 an inherited optional setting, pass an explicit NULL connection argument.
-Aliases are resolved without changing the process's AWS environment.
+Reading a setting never changes the process's AWS environment.
+
+The retired ckdata-r package read \code{CK_DATALAKE_INTERNAL_PROFILE},
+\code{CK_DATALAKE_REGION}, \code{CK_DATALAKE_WORKGROUP}, \code{CK_DATALAKE_SCHEMA},
+\code{CK_DATALAKE_ROLE_ARN} and \code{CK_DATALAKE_S3_STAGING_DIR}. ckdata does not.
+One of those set without its current name is an error naming the rename,
+so a connection never starts on half of an old configuration.
 
 Both managed helpers and explicit DBI connections use this configuration.
 Explicit NULL for \code{profile}, \code{region}, \code{role_arn} or \code{output_location} bypasses
@@ -35,12 +31,10 @@ The schema defaults to \code{"default"}; configure it explicitly for CourseKata.
 The workgroup supplies the result location and encryption settings by default.
 \code{CKDATA_OUTPUT_LOCATION} can supply or override the S3 prefix when the workgroup
 permits client settings. Enforced workgroup settings always take precedence.
-The legacy staging-directory variable therefore remains functional without
-changing the workgroup or creating AWS resources.
 
 A named \code{profile} argument selects that profile's authentication provider,
 ignoring SSO environment settings and unrelated ambient access keys. Without
-an explicit profile, \code{CKDATA_PROFILE} (or its legacy alias) selects a profile
+an explicit profile, \code{CKDATA_PROFILE} selects a profile
 unless direct SSO settings take precedence. Without ckdata authentication
 settings, the standard AWS credential chain applies, including \code{AWS_PROFILE}.
 
@@ -61,8 +55,9 @@ with the source identity. No extra IAM lookup permission is needed.
 Interactive R connections offer AWS SSO browser sign-in through AWS CLI v2
 when silent renewal cannot restore the resolved SSO source. A running request
 stays in its original native job during sign-in; SQL is not resubmitted.
-Set \code{login = FALSE} in \code{DBI::dbConnect()} or \code{options(ckdata.login = FALSE)}
-to fail instead. The argument overrides the option; otherwise the default is
+Set \code{login = FALSE} in \code{DBI::dbConnect()}, \code{options(ckdata.login = FALSE)} or
+\code{CKDATA_LOGIN=false} to fail instead. The argument overrides the option, and
+the option overrides the variable; otherwise the default is
 \code{\link[rlang:is_interactive]{rlang::is_interactive()}}. Scripts and jobs default to fail-fast. This controls
 ckdata's login process, not an external profile \code{credential_process} helper.
 Each top-level connection, query or fetch permits one browser login and one
@@ -72,9 +67,8 @@ AWS owns token caching; direct SSO uses a private subprocess-only config file
 that is removed after the login process exits. The R process's AWS environment
 and the user's AWS configuration are not modified.
 
-Saved-result freshness uses \code{CKDATA_FRESHNESS_AT} and \code{CKDATA_FRESHNESS_TZ}, or
-option \code{ckdata.freshness}. No schedule or timezone is built in. Collection,
-table and connection policies take precedence, in that order. See \code{\link[=daily_at]{daily_at()}}
-for schedules and completed-build revision checks. Normal \code{\link[dplyr:collect]{dplyr::collect()}}
-is unaffected by saved-result configuration.
+Snapshot freshness and the snapshot folder change which data a script
+reads, so no environment variable sets them: see \link{ckdata_options}.
+\code{CKDATA_SNAPSHOTS=false} turns \code{\link[=collect_using_snapshot]{collect_using_snapshot()}} off for an
+environment where a snapshot could not be kept.
 }

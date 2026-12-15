@@ -55,7 +55,7 @@ class Settings(BaseModel):
         default_factory=dict
     )
     verbose: bool = False
-    saved_dir: str | Path | None = None
+    snapshots: bool = True
     snapshot_dir: str | Path | None = None
 
     @field_validator("allow")
@@ -103,6 +103,22 @@ def env_setting(name: str) -> str | None:
     return os.environ.get(f"CKDATA_{name}") or None
 
 
+def env_flag(name: str) -> bool | None:
+    value = env_setting(name)
+    if value is None:
+        return None
+    if value not in ("true", "false"):
+        raise ValueError(f"CKDATA_{name} must be true or false")
+    return value == "true"
+
+
+def snapshots_enabled() -> bool:
+    enabled = current_options().get("snapshots")
+    if enabled is None:
+        enabled = env_flag("SNAPSHOTS")
+    return True if enabled is None else enabled
+
+
 def current_options() -> dict[str, Any]:
     return {
         name: value
@@ -135,7 +151,7 @@ def configure(**settings: Any) -> None:
     """Set application defaults; connection changes apply after lake_disconnect().
 
     Explicit connection arguments take precedence over these defaults, then
-    CKDATA_* environment settings. Mode, freshness, directories,
+    CKDATA_* environment settings. Mode, freshness, the snapshot directory,
     verbosity and timeout are read when collecting. Importing or configuring
     ckdata never connects or signs in.
     """
@@ -222,5 +238,9 @@ def connection_settings(overrides: Mapping[str, Any]) -> ConnectionSettings:
     values["profile"], sso = _auth_settings(
         (_defaults, *_local.get(), overrides), values["profile"]
     )
-    login = boolean(settings.get("login", is_interactive()))
-    return ConnectionSettings(values, sso, login, overrides.get("freshness"))
+    login = settings.get("login")
+    if login is None:
+        login = env_flag("LOGIN")
+    if login is None:
+        login = is_interactive()
+    return ConnectionSettings(values, sso, boolean(login), overrides.get("freshness"))

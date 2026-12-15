@@ -21,11 +21,11 @@ string identifying the completed source revision. It must not change data.}
 Defaults to 300. Use zero to check on every collection.}
 }
 \value{
-A freshness policy for a connection, \code{\link[=lake_tbl]{lake_tbl()}}, \code{\link[=collect_saved]{collect_saved()}},
+A freshness policy for a connection, \code{\link[=lake_tbl]{lake_tbl()}}, \code{\link[=collect_using_snapshot]{collect_using_snapshot()}},
 or the \code{ckdata.freshness} option.
 }
 \description{
-Freshness is checked when \code{\link[=collect_saved]{collect_saved()}} is called. A schedule assumes
+Freshness is checked when \code{\link[=collect_using_snapshot]{collect_using_snapshot()}} is called. A schedule assumes
 that the source has refreshed by the specified local time. A revision check
 can instead report an actual completed build, using a source-specific query
 or metadata API. Neither policy runs queries in the background.

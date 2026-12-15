@@ -105,7 +105,7 @@ class Connection:
         return self._backend
 
     def table(self, table: str, *, schema: str | None = None, freshness=None):
-        """Open an Ibis table; optionally set source-specific saved freshness."""
+        """Open an Ibis table; optionally set source-specific snapshot freshness."""
         return self._ibis().table(table, database=schema, freshness=freshness)
 
     def sql(self, sql: str, *, schema=None):

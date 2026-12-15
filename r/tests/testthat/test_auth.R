@@ -92,6 +92,30 @@ test_that("login argument overrides the option and unattended sessions default t
   ))
 })
 
+test_that("CKDATA_LOGIN decides sign-in where neither the argument nor the option does", {
+  fixture <- local_native_connection()
+  withr::local_options(ckdata.login = NULL)
+  withr::local_envvar(CKDATA_LOGIN = "true")
+  con <- DBI::dbConnect(ckdata(), workgroup = "synthetic")
+  withr::defer(DBI::dbDisconnect(con))
+  expect_true(tail(fixture$calls$connections, 1)[[1]]$login)
+  withr::local_options(ckdata.login = FALSE)
+  con2 <- DBI::dbConnect(ckdata(), workgroup = "synthetic")
+  withr::defer(DBI::dbDisconnect(con2))
+  expect_false(tail(fixture$calls$connections, 1)[[1]]$login)
+  withr::local_options(ckdata.login = NULL)
+  rlang::local_interactive(TRUE)
+  withr::local_envvar(CKDATA_LOGIN = "false")
+  con3 <- DBI::dbConnect(ckdata(), workgroup = "synthetic")
+  withr::defer(DBI::dbDisconnect(con3))
+  expect_false(tail(fixture$calls$connections, 1)[[1]]$login)
+  withr::local_envvar(CKDATA_LOGIN = "0")
+  expect_error(
+    DBI::dbConnect(ckdata(), workgroup = "synthetic"),
+    "true or false"
+  )
+})
+
 local_login_job <- function(login_failure = NULL, env = rlang::caller_env()) {
   calls <- rlang::env(
     ready = FALSE,

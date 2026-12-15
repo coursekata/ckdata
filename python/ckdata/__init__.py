@@ -12,17 +12,18 @@ from ._errors import (
     CkDataError,
     ColumnPolicyError,
     ColumnWarning,
-    SavedResultWarning,
     SignInError,
     SnapshotError,
-    StaleResultWarning,
+    SnapshotsOffError,
+    SnapshotWarning,
+    StaleSnapshotWarning,
 )
 from ._freshness import daily_at, freshness_check
 from ._native import __version__
 from ._native import _arrow_fixture as _arrow_fixture
 from ._native import _core_versions as _core_versions
-from ._saved import collect_saved
 from ._settings import configure, options
+from ._snapshot import collect_using_snapshot
 
 
 def collect(query, *, params=None, timeout=None):
@@ -40,13 +41,14 @@ __all__ = [
     "ColumnPolicyError",
     "ColumnWarning",
     "Connection",
-    "SavedResultWarning",
     "SignInError",
     "SnapshotError",
-    "StaleResultWarning",
+    "SnapshotWarning",
+    "SnapshotsOffError",
+    "StaleSnapshotWarning",
     "__version__",
     "collect",
-    "collect_saved",
+    "collect_using_snapshot",
     "configure",
     "connect",
     "daily_at",

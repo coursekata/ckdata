@@ -102,6 +102,8 @@ Python uses `ckdata.configure(login=False)` for managed helpers, or
 `ckdata.connect(..., login=False)` for an explicit connection. An explicit
 `login=True` permits browser sign-in in a script. No sign-in happens on import.
 
+`CKDATA_LOGIN=false` turns sign-in off for a whole environment, such as a container with no browser. An explicit argument or option still overrides it.
+
 Set the source profile and connection settings in your application environment, using
 values for your intended environment:
 
@@ -117,21 +119,7 @@ The workgroup supplies the result location and encryption settings by default.
 client settings. `CKDATA_ROLE_ARN` optionally requires an additional role, using
 AWS-managed renewal; see [session lifetime](usage.md#sessions-and-parallel-work).
 
-The old R package's connection variables remain supported:
-
-| Canonical name | Legacy alias |
-|---|---|
-| `CKDATA_PROFILE` | `CK_DATALAKE_INTERNAL_PROFILE` |
-| `CKDATA_REGION` | `CK_DATALAKE_REGION` |
-| `CKDATA_WORKGROUP` | `CK_DATALAKE_WORKGROUP` |
-| `CKDATA_SCHEMA` | `CK_DATALAKE_SCHEMA` |
-| `CKDATA_ROLE_ARN` | `CK_DATALAKE_ROLE_ARN` |
-| `CKDATA_OUTPUT_LOCATION` | `CK_DATALAKE_S3_STAGING_DIR` |
-
-A nonempty canonical variable wins. Empty and absent variables both fall back
-to their legacy aliases on every platform. To bypass an inherited optional
-setting, pass an explicit `NULL` connection argument, such as `role_arn = NULL`.
-No AWS environment variable is rewritten.
+Empty and absent variables both count as unset on every platform. To bypass an inherited optional setting, pass an explicit `NULL` connection argument, such as `role_arn = NULL`. No AWS environment variable is rewritten.
 `CKDATA_PROFILE` and `CKDATA_REGION` are optional package-specific overrides;
 without them, standard AWS discovery applies.
 
@@ -151,14 +139,25 @@ con <- DBI::dbConnect(
 Managed R helpers also accept `ckdata.workgroup` and `ckdata.schema` options.
 The schema falls back to `default`; set it explicitly for your source. No
 organization-specific database is selected automatically.
-All six aliases apply to both managed helpers and explicit DBI connections.
 Connection arguments override environment configuration; explicit NULL bypasses
 optional profile, region, role and result-location settings. Existing R options
 for workgroup and schema take precedence over their environment variables.
 
-Users who previously relied on the old package's implicit CourseKata marts
-database must set `CKDATA_SCHEMA` or `CK_DATALAKE_SCHEMA` explicitly. Compatibility
-preserves named settings; it does not restore an organization-specific default.
+### Moving from ckdata-r
+
+The retired ckdata-r package read different variable names. ckdata does not read them, and one that is still set without its current name stops the connection with an error naming the rename:
+
+| ckdata-r | ckdata |
+|---|---|
+| `CK_DATALAKE_INTERNAL_PROFILE` | `CKDATA_PROFILE` |
+| `CK_DATALAKE_REGION` | `CKDATA_REGION` |
+| `CK_DATALAKE_WORKGROUP` | `CKDATA_WORKGROUP` |
+| `CK_DATALAKE_SCHEMA` | `CKDATA_SCHEMA` |
+| `CK_DATALAKE_ROLE_ARN` | `CKDATA_ROLE_ARN` |
+| `CK_DATALAKE_S3_STAGING_DIR` | `CKDATA_OUTPUT_LOCATION` |
+
+ckdata-r also selected CourseKata's marts database by default. ckdata selects no organization's database, so name it with `options(ckdata.schema = ...)` at the top of each script.
+
 See `?ckdata::ckdata_settings` and `?ckdata::ckdata_options` for the reference.
 
 Python accepts the same connection and individual SSO names, using `None`
@@ -173,8 +172,7 @@ with ckdata.connect(profile="your-profile", workgroup="your-workgroup") as con:
 ```
 
 Explicit connection arguments take precedence over `configure()` or temporary
-`with ckdata.options(...):` settings, then canonical `CKDATA_*` environment variables. Legacy `CK_DATALAKE_*`
-aliases are supported only by R. Profile arguments suppress lower-priority SSO settings;
+`with ckdata.options(...):` settings, then `CKDATA_*` environment variables. Profile arguments suppress lower-priority SSO settings;
 explicit SSO arguments can select direct SSO, with missing fields filled from
 the selected plain SSO profile. The shared Rust providers resolve profiles,
 role chains, credential renewal and standard AWS fallbacks. Call

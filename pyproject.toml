@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "ckdata"
 dynamic = ["version"]
-description = "Read Amazon Athena results through Arrow, with lazy queries and saved Parquet results."
+description = "Read Amazon Athena results through Arrow, with lazy queries and Parquet snapshots."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["pyarrow>=26", "pydantic>=2.12,<3", "tzdata>=2026.1"]

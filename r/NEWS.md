@@ -1,3 +1,29 @@
+# ckdata 0.2.0
+
+* Renames `collect_saved()` to `collect_using_snapshot()`. `freshness` now runs
+  from `"always"` through `daily_at()` and `freshness_check()` to `"never"`,
+  which freezes the result. `name` replaces `snapshot = "label"`.
+* Keeps every snapshot in one folder: `ckdata.snapshot_dir`, or
+  `ckdata-snapshots` in the current directory, which ckdata creates with a
+  `.gitignore`. `ckdata.saved_dir` is gone, and nothing is saved to the session
+  temporary directory.
+* A call with no freshness set fetches without saving and warns once per
+  session. It used to fetch silently.
+* Removes `CKDATA_FRESHNESS_AT` and `CKDATA_FRESHNESS_TZ`. Freshness is set in
+  the script, the table or the connection.
+* Removes the `CK_DATALAKE_*` variable names. One that is still set without
+  its `CKDATA_*` name is an error naming the rename.
+* Identifies a snapshot by the AWS role rather than the person signed in to
+  it, so people with the same access reuse a shared folder's snapshots.
+  Snapshots taken by 0.1.0 are not reused.
+* Renames the snapshot warnings to match: `ckdata_snapshot_save_failed`,
+  `ckdata_snapshot_stale` and `ckdata_snapshot_refetched` replace
+  `ckdata_save_failed`, `ckdata_saved_stale` and `ckdata_saved_unreadable`.
+* Reports the path whenever a new frozen snapshot is taken.
+* Fails before the query when the snapshot folder cannot be written.
+* Adds `CKDATA_SNAPSHOTS` and `CKDATA_LOGIN`, which let an environment turn
+  snapshots and browser sign-in off.
+
 # ckdata 0.1.0
 
 * Adds an Athena DBI backend and dbplyr workflows, including positional query

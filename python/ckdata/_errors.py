@@ -15,13 +15,17 @@ class ColumnPolicyError(ValueError):
     """Publish mode would leave a query with no output columns."""
 
 
-class SavedResultWarning(UserWarning):
-    """A saved result could not be read or written."""
+class SnapshotWarning(UserWarning):
+    """A snapshot could not be read or written."""
 
 
-class StaleResultWarning(SavedResultWarning):
-    """A refresh failed and an available stale result was returned."""
+class StaleSnapshotWarning(SnapshotWarning):
+    """A refresh failed and an available stale snapshot was returned."""
 
 
 class SnapshotError(ValueError):
     """An existing snapshot is unreadable and has been preserved."""
+
+
+class SnapshotsOffError(RuntimeError):
+    """This environment has turned collect_using_snapshot() off."""

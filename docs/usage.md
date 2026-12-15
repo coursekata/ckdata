@@ -67,78 +67,73 @@ Date, POSIXt, difftime, and lists of raw vectors/NULL for binary values. Factors
 convert to character with a warning. Temporal predicates can bind difftime as
 TIME, though Athena UNLOAD cannot return TIME columns.
 
-## Saved results
+## Snapshots
 
-`collect()` always retrieves a result. `collect_saved()` also saves the original
-Arrow result as Parquet and can reuse it according to a freshness policy:
+`collect()` always retrieves a result. `collect_using_snapshot()` also saves the original Arrow result as Parquet, and reuses it for as long as its freshness allows:
 
 ```r
-collect_saved(
+collect_using_snapshot(
   query,
   freshness = daily_at("07:00", tz = "America/Los_Angeles")
 )
 ```
 
-A daily schedule assumes the source has refreshed by that local time. It follows
-daylight saving time; it does not verify that a build completed. Use
-`freshness_check(function(con) ..., every = 300)` when your source provides a
-completed-build revision. The callback returns one revision string; `every`
-controls how long that check is reused. Neither policy runs in the background.
+Freshness says how long a snapshot stays in use:
+
+| `freshness` | What a call does |
+|---|---|
+| `"always"` | Fetches every time and saves nothing. |
+| `daily_at("07:00", tz = ...)` | Reuses the snapshot until the next 07:00 in that timezone. |
+| `freshness_check(function(con) ..., every = 300)` | Reuses the snapshot until the source reports a new revision. |
+| `"never"` | Takes the snapshot once and returns it unchanged from then on. |
+
+A daily schedule assumes the source has refreshed by that local time. It follows daylight saving time; it does not verify that a build completed. A revision check returns one string naming the completed build, and `every` controls how long that check is reused. Neither runs in the background.
 
 Freshness takes precedence in this order:
 
-1. The `collect_saved()` argument.
+1. The `collect_using_snapshot()` argument.
 2. The source table's `lake_tbl(..., freshness = ...)` setting.
 3. The connection's `DBI::dbConnect(..., freshness = ...)` setting.
 4. The R option `ckdata.freshness`.
-5. `CKDATA_FRESHNESS_AT` together with `CKDATA_FRESHNESS_TZ`.
-6. Fetch anew when no policy is configured.
 
-For an application-wide daily schedule, set the option or both environment
-variables:
+With none of them set, the result is fetched and not saved, and a warning says so once per session. `refresh = TRUE` replaces a snapshot now. When joined tables have conflicting policies, choose one explicitly in `collect_using_snapshot()`.
 
-```r
-options(ckdata.freshness = daily_at("07:00", tz = "America/Los_Angeles"))
-```
-
-```sh
-export CKDATA_FRESHNESS_AT=07:00
-export CKDATA_FRESHNESS_TZ=America/Los_Angeles
-```
-
-`freshness = "always"` overrides a configured policy. `refresh = TRUE` forces a
-normal saved result to refresh. When joined tables have conflicting policies,
-choose one explicitly in `collect_saved()`.
-
-Normal saved results default to a ckdata directory within R's session temporary
-directory. Set `options(ckdata.saved_dir = "path")` or pass `dir` to use another
-directory. Persistent directories are not automatically deleted.
-
-### Reproducible snapshots
+### Frozen snapshots
 
 ```r
-collect_saved(query, snapshot = "baseline", dir = "snapshots")
+collect_using_snapshot(query, freshness = "never", name = "baseline")
 ```
 
-A snapshot is frozen indefinitely. Use `snapshot = TRUE` for an automatically
-named snapshot or a string for a label. The default directory is the current
-directory, configurable through `ckdata.snapshot_dir`. Choose a new label or
-directory to create another snapshot; `refresh = TRUE` is invalid for snapshots.
-An unreadable existing snapshot raises an error and is preserved.
+A frozen snapshot is taken on the first call and returned unchanged on every later one, so an analysis keeps reading the same rows after the lake rebuilds. `name` is an optional label that lets one query have several frozen copies. Taking a new frozen copy always prints its path. `refresh = TRUE` is invalid; choose a new name or folder to take another. An unreadable existing frozen snapshot raises an error and is preserved.
+
+`options(ckdata.freshness = "never")` at the top of a script freezes every snapshot the script takes.
+
+### Where snapshots are kept
+
+Snapshots go to the `dir` argument, then `options(ckdata.snapshot_dir = "path")`, then a `ckdata-snapshots` folder in the current directory. ckdata creates that default folder with a `.gitignore` that excludes its contents, because a snapshot holds the data itself. A folder you choose is left as it is. Snapshots are never deleted automatically.
+
+A snapshot is found only in its folder. A script run from another working directory, such as a report rendered in its own folder, takes a new one unless `dir` or `ckdata.snapshot_dir` points both at the same place.
+
+### Settings belong in the script
+
+Freshness, the snapshot folder and the schema decide which data a script reads. Set them at the top of the script that depends on them, so a reader or another machine gets the same result:
+
+```r
+options(
+  ckdata.schema = "your-database",
+  ckdata.freshness = daily_at("07:00", tz = "America/Los_Angeles")
+)
+```
+
+No environment variable sets freshness or the snapshot folder. `CKDATA_SCHEMA` exists for environments that enforce a database.
 
 ### Files and failures
 
-Saved results are ordinary Parquet files, readable offline without a connection
-authorization check or package-managed encryption. Save failures warn and return
-the fresh result. Refresh failures warn and return an available stale result;
-without one, the query error propagates.
+Snapshots are ordinary Parquet files, readable offline without a connection authorization check or package-managed encryption. A folder that cannot be written fails before the query runs. A save that fails after the query warns and returns the fresh result. Refresh failures warn and return an available stale snapshot; without one, the query error propagates.
 
-Keys include the exact SQL and source/access context, plus applicable managed
-column policy for ckdata connections. Other DBI backends require an explicit
-named `source` context; see `?collect_saved`. Concurrent callers can both fetch;
-each writes a complete temporary sibling file before publishing. Normal results
-replace the previous file, so the last publication wins. Snapshots publish
-without replacement and return the first published result. No lock service is used.
+A snapshot is identified by the exact SQL and the source and access context, plus the applicable managed column policy for ckdata connections. On a ckdata connection the access context names the AWS role, not the person signed in to it, so people with the same access reuse each other's snapshots in a shared folder. Other DBI backends require an explicit named `source` context; see `?collect_using_snapshot`. Concurrent callers can both fetch; each writes a complete temporary sibling file before publishing. A refreshing snapshot replaces the previous file, so the last publication wins. A frozen snapshot publishes without replacement and returns the first published result. No lock service is used.
+
+An environment that starts every run empty, such as a research container, turns the function off with `CKDATA_SNAPSHOTS=false`. A call there fails before querying instead of taking a snapshot nobody can reuse.
 
 ## Queries in Python
 
@@ -187,24 +182,15 @@ be inferred. Ibis parameters use a mapping, for example
 `collect(query, params={parameter: value})`. `timeout` is in seconds; interrupting
 collection requests cancellation and waits for the core's stop result.
 
-### Python saved results and column modes
+### Python snapshots and column modes
 
 ```python
 ckdata.configure(freshness=ckdata.daily_at("07:00", "America/Los_Angeles"))
-saved = ckdata.collect_saved(query)
-snapshot = ckdata.collect_saved(query, snapshot="baseline", dir="snapshots")
+table = ckdata.collect_using_snapshot(query)
+baseline = ckdata.collect_using_snapshot(query, freshness="never", name="baseline")
 ```
 
-Freshness follows the same collection → table → connection → application →
-environment precedence as R. Use `freshness="always"`, `refresh=True`, or
-`freshness_check(check, every=300)` with the same meaning as in R. Ordinary
-`collect()` always fetches. Normal saved results use a session temporary
-directory; `configure(saved_dir=...)` changes it. Snapshots default to the
-working directory; `configure(snapshot_dir=...)` changes that default. Failure
-and concurrent-publication behavior follows [Saved results](#saved-results).
-Other Ibis backends require an explicit `source` mapping identifying the
-database/namespace and access context. Files use ordinary cross-language Parquet;
-lookup identities include exact generated SQL and backend/source information.
+Freshness follows the same collection → table → connection → application precedence as R, with the same values: `"always"`, `daily_at()`, `freshness_check(check, every=300)` and `"never"`. `refresh=True` replaces a snapshot now. Ordinary `collect()` always fetches. Snapshots go to `dir`, then `configure(snapshot_dir=...)`, then `ckdata-snapshots` in the working directory. With snapshots off, through `CKDATA_SNAPSHOTS=false` or `configure(snapshots=False)`, the call raises `SnapshotsOffError`. Failure and concurrent-publication behavior follows [Snapshots](#snapshots). Other Ibis backends require an explicit `source` mapping identifying the database/namespace and access context. R and Python each find only their own snapshots: the two build a query's identity differently.
 
 `configure(mode="audit")` warns about deprecated or staging/intermediate
 columns. `mode="publish"` additionally removes identifiable flagged outputs;

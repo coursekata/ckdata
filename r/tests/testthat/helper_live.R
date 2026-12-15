@@ -194,11 +194,6 @@ local_live_context <- function(env = rlang::caller_env()) {
       CKDATA_SCHEMA = deployment$database,
       CKDATA_ROLE_ARN = seat$role_arn,
       CKDATA_OUTPUT_LOCATION = "",
-      CK_DATALAKE_INTERNAL_PROFILE = NA_character_,
-      CK_DATALAKE_REGION = NA_character_,
-      CK_DATALAKE_WORKGROUP = seat$workgroup,
-      CK_DATALAKE_SCHEMA = deployment$database,
-      CK_DATALAKE_ROLE_ARN = seat$role_arn,
       AWS_REGION = deployment$region
     ),
     .local_envir = env

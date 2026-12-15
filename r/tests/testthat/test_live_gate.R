@@ -84,11 +84,11 @@ test_that("live fixtures restore options, environment and managed state after co
   local_live_contract()
   withr::local_options(ckdata.mode = "sentinel", ckdata.timeout = -1)
   variables <- c(
-    CK_DATALAKE_INTERNAL_PROFILE = "sentinel",
-    CK_DATALAKE_REGION = "sentinel",
-    CK_DATALAKE_WORKGROUP = "sentinel",
-    CK_DATALAKE_SCHEMA = "sentinel",
-    CK_DATALAKE_ROLE_ARN = "sentinel",
+    CKDATA_PROFILE = "sentinel",
+    CKDATA_REGION = "sentinel",
+    CKDATA_WORKGROUP = "sentinel",
+    CKDATA_SCHEMA = "sentinel",
+    CKDATA_ROLE_ARN = "sentinel",
     AWS_REGION = "sentinel"
   )
   withr::local_envvar(variables)
@@ -98,13 +98,10 @@ test_that("live fixtures restore options, environment and managed state after co
     dbConnect = function(...) {
       expect_identical(getOption("ckdata.mode"), "explore")
       expect_identical(
-        Sys.getenv("CK_DATALAKE_WORKGROUP"),
+        Sys.getenv("CKDATA_WORKGROUP"),
         "ck-datalake-tst-ckdata-internal"
       )
-      expect_identical(
-        Sys.getenv("CK_DATALAKE_INTERNAL_PROFILE", unset = NA_character_),
-        NA_character_
-      )
+      expect_identical(Sys.getenv("CKDATA_PROFILE"), "")
       rlang::abort(
         "Synthetic pre-connection failure",
         class = "synthetic_connection_stop"

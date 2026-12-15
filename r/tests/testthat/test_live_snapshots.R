@@ -1,4 +1,4 @@
-test_that("saved Athena results reuse, refresh and preserve exact Parquet snapshots", {
+test_that("Athena snapshots reuse, refresh and preserve exact Parquet values", {
   context <- local_live_context()
   con <- context$con
   namespace <- rlang::ns_env("ckdata")
@@ -16,24 +16,37 @@ test_that("saved Athena results reuse, refresh and preserve exact Parquet snapsh
   sql <- "SELECT BIGINT '9007199254740993' AS big, BIGINT '-9223372036854775808' AS minimum, CAST('12345678901234567890.123456789' AS DECIMAL(38,9)) AS wide, ARRAY[CAST('1.10' AS DECIMAL(20,2)), CAST(NULL AS DECIMAL(20,2))] AS nested"
   columns <- c("big", "minimum", "wide", "nested")
   query <- dplyr::tbl(con, dbplyr::sql(sql), vars = columns)
-  directory <- withr::local_tempdir(pattern = "ckdata-synthetic-saved-")
-  first <- collect_saved(query, dir = directory)
-  testthat::expect_identical(collect_saved(query, dir = directory), first)
+  directory <- withr::local_tempdir(pattern = "ckdata-synthetic-snapshots-")
+  first <- collect_using_snapshot(query, dir = directory)
+  testthat::expect_identical(
+    collect_using_snapshot(query, dir = directory),
+    first
+  )
   testthat::expect_identical(calls, 1L)
   testthat::expect_identical(
-    collect_saved(query, refresh = TRUE, dir = directory),
+    collect_using_snapshot(query, refresh = TRUE, dir = directory),
     first
   )
   testthat::expect_identical(calls, 2L)
-  snapshot <- collect_saved(query, snapshot = "baseline", dir = directory)
+  snapshot <- collect_using_snapshot(
+    query,
+    freshness = "never",
+    name = "baseline",
+    dir = directory
+  )
   testthat::expect_identical(
-    collect_saved(query, snapshot = "baseline", dir = directory),
+    collect_using_snapshot(
+      query,
+      freshness = "never",
+      name = "baseline",
+      dir = directory
+    ),
     snapshot
   )
   testthat::expect_identical(calls, 3L)
   file <- list.files(
     directory,
-    pattern = "^snapshot-baseline-",
+    pattern = "^frozen-baseline-",
     full.names = TRUE
   )
   parquet <- arrow::read_parquet(file, as_data_frame = FALSE)
@@ -59,12 +72,17 @@ test_that("saved Athena results reuse, refresh and preserve exact Parquet snapsh
     vars = columns
   )
   testthat::expect_identical(
-    nrow(collect_saved(empty, snapshot = "empty", dir = directory)),
+    nrow(collect_using_snapshot(
+      empty,
+      freshness = "never",
+      name = "empty",
+      dir = directory
+    )),
     0L
   )
   empty_file <- list.files(
     directory,
-    pattern = "^snapshot-empty-",
+    pattern = "^frozen-empty-",
     full.names = TRUE
   )
   empty_parquet <- arrow::read_parquet(empty_file, as_data_frame = FALSE)

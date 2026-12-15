@@ -100,6 +100,21 @@ def test_script_login_defaults_off_and_explicit_setting_wins(monkeypatch):
     assert resolve(login=False).login is False
 
 
+def test_the_environment_decides_login_only_when_nothing_else_does(monkeypatch):
+    assert resolve().login is False
+    monkeypatch.setenv("CKDATA_LOGIN", "true")
+    assert resolve().login is True
+    assert resolve(login=False).login is False
+    ckdata.configure(login=False)
+    assert resolve().login is False
+
+
+def test_an_unrecognised_login_flag_fails_rather_than_guessing(monkeypatch):
+    monkeypatch.setenv("CKDATA_LOGIN", "no")
+    with pytest.raises(ValueError, match="CKDATA_LOGIN"):
+        resolve()
+
+
 def test_profile_and_sso_source_selection_respects_argument_over_application_priority(
     monkeypatch,
 ):
