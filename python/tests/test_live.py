@@ -134,25 +134,31 @@ def test_synthetic_native_parameters_and_typed_missing(live_connection):
     assert result.schema.field("missing").type == pa.int64()
 
 
-def test_synthetic_saved_reuse_refresh_and_parquet_snapshot(live_connection, tmp_path):
+def test_synthetic_snapshot_reuse_refresh_and_frozen_copy(live_connection, tmp_path):
     query = live_connection.table("types")
     policy = ckdata.daily_at("00:00", "UTC")
-    first = ckdata.collect_saved(query, freshness=policy, dir=tmp_path)
+    first = ckdata.collect_using_snapshot(query, freshness=policy, dir=tmp_path)
     query_id = live_connection.last_query_id
-    assert ckdata.collect_saved(query, freshness=policy, dir=tmp_path).equals(first)
+    assert ckdata.collect_using_snapshot(query, freshness=policy, dir=tmp_path).equals(
+        first
+    )
     assert live_connection.last_query_id == query_id
     assert (
-        ckdata.collect_saved(query, refresh=True, dir=tmp_path)
+        ckdata.collect_using_snapshot(
+            query, freshness=policy, refresh=True, dir=tmp_path
+        )
         .sort_by("id")
         .equals(first.sort_by("id"))
     )
     assert live_connection.last_query_id != query_id
-    snapshot = ckdata.collect_saved(query, snapshot="baseline", dir=tmp_path)
-    query_id = live_connection.last_query_id
-    assert ckdata.collect_saved(query, snapshot="baseline", dir=tmp_path).equals(
-        snapshot
+    frozen = ckdata.collect_using_snapshot(
+        query, freshness="never", name="baseline", dir=tmp_path
     )
+    query_id = live_connection.last_query_id
+    assert ckdata.collect_using_snapshot(
+        query, freshness="never", name="baseline", dir=tmp_path
+    ).equals(frozen)
     assert live_connection.last_query_id == query_id
-    saved = pq.ParquetFile(next(tmp_path.glob("snapshot-baseline-*.parquet"))).read()
+    saved = pq.ParquetFile(next(tmp_path.glob("frozen-baseline-*.parquet"))).read()
     assert saved.column("big").type == pa.int64()
     assert saved.sort_by("id").column("big").to_pylist() == [9007199254740993, None]

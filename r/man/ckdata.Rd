@@ -64,7 +64,8 @@ ckdata()
   region = config_env("CKDATA_REGION"),
   role_arn = config_env("CKDATA_ROLE_ARN"),
   freshness = NULL,
-  login = getOption("ckdata.login", rlang::is_interactive()),
+  login = getOption("ckdata.login") \%||\% config_flag("CKDATA_LOGIN") \%||\%
+    rlang::is_interactive(),
   output_location = config_env("CKDATA_OUTPUT_LOCATION"),
   sso_start_url = NULL,
   sso_region = NULL,
@@ -176,11 +177,12 @@ ckdata()
 renews its credentials while the source permits. Failure never falls back
 to the source identity for data access.}
 
-\item{freshness}{Optional default policy for \code{\link[=collect_saved]{collect_saved()}} on this
+\item{freshness}{Optional default policy for \code{\link[=collect_using_snapshot]{collect_using_snapshot()}} on this
 connection. NULL inherits application defaults at collection time.}
 
 \item{login}{Allow AWS SSO browser sign-in when credentials require it.
-Defaults to option \code{ckdata.login}, or \code{interactive()} when unset.
+Defaults to option \code{ckdata.login}, then \code{CKDATA_LOGIN}, or \code{interactive()}
+when both are unset.
 FALSE fails immediately without starting login. TRUE permits one login
 per top-level connection, query or fetch. Requires AWS CLI v2; existing credentials and
 non-SSO authentication do not require it.}

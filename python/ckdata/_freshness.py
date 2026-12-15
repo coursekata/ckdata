@@ -1,4 +1,4 @@
-"""Freshness policies for saved results, evaluated only during collection."""
+"""Freshness policies for snapshots, evaluated only during collection."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ._settings import current_options, env_setting, string
+from ._settings import current_options, string
 
 
 @dataclass(frozen=True)
@@ -37,7 +37,7 @@ class RevisionCheck:
 
 
 def daily_at(at: str, tz: str) -> Daily:
-    """Reuse saved results until a daily HH:MM refresh in an IANA timezone.
+    """Reuse a snapshot until a daily HH:MM refresh in an IANA timezone.
 
     The schedule assumes the source has rebuilt. A skipped clock time uses
     the transition boundary; a repeated clock time uses its first occurrence.
@@ -75,24 +75,16 @@ def check_freshness(policy: Any) -> None:
         or isinstance(policy, (Daily, RevisionCheck))
         or callable(policy)
         or isinstance(policy, str)
-        and policy == "always"
+        and policy in ("always", "never")
     ):
         return
     raise TypeError(
-        "freshness must be None, 'always', daily_at(), freshness_check(), or a revision-checking function"
+        "freshness must be None, 'always', 'never', daily_at(), freshness_check(), or a revision-checking function"
     )
 
 
 def default_freshness():
-    policy = current_options().get("freshness")
-    if policy is not None:
-        return policy
-    at, tz = env_setting("FRESHNESS_AT"), env_setting("FRESHNESS_TZ")
-    if at is None and tz is None:
-        return "always"
-    if at is None or tz is None:
-        raise ValueError("set both CKDATA_FRESHNESS_AT and CKDATA_FRESHNESS_TZ")
-    return daily_at(at, tz)
+    return current_options().get("freshness")
 
 
 def resolve_freshness(query, backend, override):
@@ -105,7 +97,7 @@ def resolve_freshness(query, backend, override):
     if policies:
         if any(policy != policies[0] for policy in policies[1:]):
             raise ValueError(
-                "joined tables have different freshness policies; supply freshness to collect_saved()"
+                "joined tables have different freshness policies; supply freshness to collect_using_snapshot()"
             )
         return policies[0]
     connection = getattr(backend, "connection", None)
@@ -155,11 +147,11 @@ def source_revision(policy, connection, context: str) -> str | None:
     return string(policy(connection)) if callable(policy) else None
 
 
-def is_fresh(saved, policy, revision: str | None, now: float) -> bool:
-    if saved is None:
+def is_fresh(snapshot, policy, revision: str | None, now: float) -> bool:
+    if snapshot is None:
         return False
     if isinstance(policy, Daily):
-        return daily_boundary(policy, now) <= saved.info["fetched_at"] <= now
+        return daily_boundary(policy, now) <= snapshot.info["fetched_at"] <= now
     if isinstance(policy, RevisionCheck) or callable(policy):
-        return revision is not None and saved.info.get("revision") == revision
+        return revision is not None and snapshot.info.get("revision") == revision
     return False

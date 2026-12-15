@@ -130,7 +130,7 @@ core tests and Python tests run independently. Every job is required. Native
 caches are saved after failures so completed compilation can be reused.
 
 R tests cover read-side DBI behavior, dbplyr translations, parameter binding,
-types, Arrow ownership, saved results, authentication and credential renewal.
+types, Arrow ownership, snapshots, authentication and credential renewal.
 They use invented native fixtures and SQLite tables. Private native fixture
 entrypoints remain in the installed adapter so tests can exercise real cursors,
 streams and asynchronous jobs. The core tests Parquet retrieval with fake AWS
@@ -154,7 +154,7 @@ CKDATA_TEST_SEAT=internal just test-acceptance
 Use `research` for the other seat with its appropriate AWS source identity.
 The suite verifies the configured account, role, workgroup, schema and output
 protection before querying. It covers metadata, nested and empty results, exact
-integers, temporal values, DBI paging, binding, joins and saved Parquet results.
+integers, temporal values, DBI paging, binding, joins and Parquet snapshots.
 It never reads real research tables or deletes AWS outputs. Missing credentials
 fail immediately; this command never opens sign-in. Ordinary tests skip live
 queries before credential discovery unless `CKDATA_RUN_LIVE_TESTS=true`.
@@ -196,7 +196,7 @@ transfers the Arrow reader. AWS providers renew credentials; hosts service
 `SsoLogin` requests without restarting the native query job. The core does not
 sort results or promise an out-of-core memory bound.
 
-The R adapter maps legacy environment aliases without
+The R adapter reads `CKDATA_*` settings without
 rewriting `AWS_*` settings. Managed helpers and DBI use the same defaults;
 Rust receives explicit settings. No CourseKata account, role, region, output
 bucket, freshness schedule or production database is selected automatically.

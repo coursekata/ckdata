@@ -43,8 +43,8 @@ local_classes_lake_tbl <- function(env = rlang::caller_env()) {
   )
 }
 
-# A ckdata query with real SQLite execution for cache and column-policy tests.
-local_saved_tbl <- function(df, name = "t", env = rlang::caller_env()) {
+# A ckdata query with real SQLite execution for snapshot and column-policy tests.
+local_snapshot_tbl <- function(df, name = "t", env = rlang::caller_env()) {
   fixture <- local_native_connection(env)
   source <- local_memory_con(df, name, env)
   local_lake_session(fixture$con, env)
@@ -66,7 +66,7 @@ local_saved_tbl <- function(df, name = "t", env = rlang::caller_env()) {
   list(query = query, source = source, calls = fixture$calls)
 }
 
-local_saved_policy <- function(env = rlang::caller_env()) {
+local_snapshot_policy <- function(env = rlang::caller_env()) {
   withr::local_options(
     list(ckdata.freshness = daily_at("00:00", "UTC")),
     .local_envir = env

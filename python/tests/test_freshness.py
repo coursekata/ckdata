@@ -60,25 +60,21 @@ def test_revision_checks_are_reused_per_source_and_not_cached_on_failure(monkeyp
     assert len(calls) == 3
 
 
-def test_collection_then_table_then_connection_then_application_then_environment(
-    monkeypatch,
-):
-    monkeypatch.setenv("CKDATA_FRESHNESS_AT", "07:00")
-    monkeypatch.setenv("CKDATA_FRESHNESS_TZ", "UTC")
+def test_collection_then_table_then_connection_then_application_then_nothing():
     backend = SimpleNamespace(
         connection=SimpleNamespace(freshness=None), query_freshness=lambda query: []
     )
     resolve = lambda override=None: _freshness.resolve_freshness(
         None, backend, override
     )
-    assert resolve() == ckdata.daily_at("07:00", "UTC")
+    assert resolve() is None
     ckdata.configure(freshness=ckdata.daily_at("08:00", "UTC"))
     assert resolve() == ckdata.daily_at("08:00", "UTC")
     backend.connection.freshness = "always"
     assert resolve() == "always"
     backend.query_freshness = lambda query: [ckdata.daily_at("09:00", "UTC")]
     assert resolve() == ckdata.daily_at("09:00", "UTC")
-    assert resolve("always") == "always"
+    assert resolve("never") == "never"
 
 
 def test_joined_source_conflict_requires_collection_override(connection):

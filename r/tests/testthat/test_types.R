@@ -30,22 +30,39 @@ test_that("Arrow conversion retains nested int64 and stable empty column types",
   expect_identical(frame$text, c("", NA_character_))
 })
 
-test_that("saved result refresh and context isolation use the actual DBI path", {
-  local_saved_policy()
+test_that("snapshot refresh and context isolation use the actual DBI path", {
+  local_snapshot_policy()
   fixture <- local_native_connection()
   tbl <- dplyr::tbl(fixture$con, "types")
   dir <- withr::local_tempdir()
-  first <- collect_saved(tbl, dir = dir)
-  cached <- collect_saved(tbl, dir = dir)
+  first <- collect_using_snapshot(tbl, dir = dir)
+  cached <- collect_using_snapshot(tbl, dir = dir)
   expect_identical(cached, first)
   expect_length(fixture$calls$queries, 1L)
-  refreshed <- collect_saved(tbl, dir = dir, refresh = TRUE)
+  refreshed <- collect_using_snapshot(tbl, dir = dir, refresh = TRUE)
   expect_identical(refreshed, first)
   expect_length(fixture$calls$queries, 2L)
   fixture$calls$account <- "111111111111"
-  expect_identical(collect_saved(tbl, dir = dir), first)
+  expect_identical(collect_using_snapshot(tbl, dir = dir), first)
   expect_length(fixture$calls$queries, 3L)
   expect_length(list.files(dir, pattern = "[.]parquet$"), 2L)
+})
+
+test_that("a snapshot belongs to the role, whoever is signed in to it", {
+  local_snapshot_policy()
+  fixture <- local_native_connection()
+  tbl <- dplyr::tbl(fixture$con, "types")
+  dir <- withr::local_tempdir()
+  role <- "arn:aws:sts::000000000000:assumed-role/invented-research/"
+  fixture$calls$arn <- paste0(role, "first.person@example.org")
+  first <- collect_using_snapshot(tbl, dir = dir)
+  fixture$calls$arn <- paste0(role, "second.person@example.org")
+  expect_identical(collect_using_snapshot(tbl, dir = dir), first)
+  expect_length(fixture$calls$queries, 1L)
+
+  fixture$calls$arn <- "arn:aws:sts::000000000000:assumed-role/invented-other/first.person@example.org"
+  collect_using_snapshot(tbl, dir = dir)
+  expect_length(fixture$calls$queries, 2L)
 })
 
 test_that("R conversion maps integer minima to its missing sentinels", {

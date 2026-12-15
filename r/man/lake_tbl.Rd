@@ -11,7 +11,7 @@ lake_tbl(table, schema = ckdata_schema(), freshness = NULL)
 
 \item{schema}{Database name; defaults to \code{\link[=ckdata_schema]{ckdata_schema()}}.}
 
-\item{freshness}{Optional \code{\link[=collect_saved]{collect_saved()}} policy for queries derived from
+\item{freshness}{Optional \code{\link[=collect_using_snapshot]{collect_using_snapshot()}} policy for queries derived from
 this table. Overrides connection and application defaults without changing
 other tables. Conflicting policies in a join require a collection override.}
 }

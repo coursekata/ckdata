@@ -18,7 +18,7 @@ lake_state$tables <- tibble::tibble(
 #' rebuild it from a fresh `lake_tbl()` before collecting results.
 #' @param table A table name.
 #' @param schema Database name; defaults to [ckdata_schema()].
-#' @param freshness Optional [collect_saved()] policy for queries derived from
+#' @param freshness Optional [collect_using_snapshot()] policy for queries derived from
 #'   this table. Overrides connection and application defaults without changing
 #'   other tables. Conflicting policies in a join require a collection override.
 #' @return A lazy dbplyr table using the managed session connection.

@@ -1,6 +1,6 @@
 #' Reuse results until a daily refresh or a source revision changes
 #'
-#' Freshness is checked when [collect_saved()] is called. A schedule assumes
+#' Freshness is checked when [collect_using_snapshot()] is called. A schedule assumes
 #' that the source has refreshed by the specified local time. A revision check
 #' can instead report an actual completed build, using a source-specific query
 #' or metadata API. Neither policy runs queries in the background.
@@ -11,7 +11,7 @@
 #'   string identifying the completed source revision. It must not change data.
 #' @param every Seconds to reuse a revision check, per source/access context.
 #'   Defaults to 300. Use zero to check on every collection.
-#' @return A freshness policy for a connection, [lake_tbl()], [collect_saved()],
+#' @return A freshness policy for a connection, [lake_tbl()], [collect_using_snapshot()],
 #'   or the `ckdata.freshness` option.
 #' @details
 #' Daily schedules follow daylight saving time. A skipped clock time runs at
@@ -52,32 +52,21 @@ freshness_check <- function(check, every = 300) {
 check_freshness <- function(x) {
   if (
     rlang::is_null(x) ||
-      rlang::is_string(x, "always") ||
+      rlang::is_string(x, c("always", "never")) ||
       is.function(x) ||
       inherits(x, c("ckdata_daily", "ckdata_revision"))
   ) {
     return(invisible(x))
   }
   rlang::abort(
-    "ckdata: `freshness` must be NULL, 'always', daily_at(), freshness_check(), or a revision-checking function"
+    "ckdata: `freshness` must be NULL, 'always', 'never', daily_at(), freshness_check(), or a revision-checking function"
   )
 }
 
 default_freshness <- function() {
   policy <- getOption("ckdata.freshness")
-  if (!rlang::is_null(policy)) {
-    check_freshness(policy)
-    return(policy)
-  }
-  at <- config_env("CKDATA_FRESHNESS_AT")
-  tz <- config_env("CKDATA_FRESHNESS_TZ")
-  if (rlang::is_null(at) && rlang::is_null(tz)) {
-    return("always")
-  }
-  if (rlang::is_null(at) || rlang::is_null(tz)) {
-    rlang::abort("ckdata: set both CKDATA_FRESHNESS_AT and CKDATA_FRESHNESS_TZ")
-  }
-  daily_at(at, tz)
+  check_freshness(policy)
+  policy
 }
 
 query_freshness <- function(query) {
@@ -88,7 +77,7 @@ query_freshness <- function(query) {
   first <- policies[[1L]]
   if (!purrr::every(policies, function(x) identical(x, first))) {
     rlang::abort(
-      "ckdata: joined tables have different freshness policies; supply `freshness` to collect_saved()"
+      "ckdata: joined tables have different freshness policies; supply `freshness` to collect_using_snapshot()"
     )
   }
   first
@@ -155,19 +144,19 @@ source_revision <- function(policy, con, context) {
   revision
 }
 
-saved_is_fresh <- function(saved, policy, revision, now) {
-  if (rlang::is_null(saved)) {
+snapshot_is_fresh <- function(snapshot, policy, revision, now) {
+  if (rlang::is_null(snapshot)) {
     return(FALSE)
   }
   if (inherits(policy, "ckdata_daily")) {
     return(
-      saved$info$fetched_at <= as.numeric(now) &&
-        saved$info$fetched_at >= as.numeric(daily_boundary(policy, now))
+      snapshot$info$fetched_at <= as.numeric(now) &&
+        snapshot$info$fetched_at >= as.numeric(daily_boundary(policy, now))
     )
   }
   if (inherits(policy, "ckdata_revision") || is.function(policy)) {
     return(
-      !rlang::is_null(revision) && identical(saved$info$revision, revision)
+      !rlang::is_null(revision) && identical(snapshot$info$revision, revision)
     )
   }
   FALSE
