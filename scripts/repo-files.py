@@ -25,10 +25,7 @@ def files(*, staged=False):
         check=True,
         capture_output=True,
     )
-    paths = sorted({Path(p.decode()) for p in result.stdout.split(b"\0") if p})
-    if staged:
-        return paths
-    return [p for p in paths if regular_file(p)]
+    return sorted({Path(p.decode()) for p in result.stdout.split(b"\0") if p})
 
 
 def regular_file(path):
@@ -115,10 +112,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("command", choices=("style", "lint", "secrets", "r-files"))
     parser.add_argument("--fix", action="store_true")
+    parser.add_argument(
+        "paths",
+        nargs="*",
+        type=Path,
+        help="files to check, in place of every file Git lists for the command",
+    )
     args = parser.parse_args()
     if args.fix and args.command != "style":
         parser.error("--fix is only supported for style")
-    paths = files(staged=args.command == "secrets")
+    staged = args.command == "secrets"
+    paths = args.paths or files(staged=staged)
+    if not staged:
+        # Staged content is read from the index, so only the other commands
+        # depend on what a path is on disk.
+        paths = [p for p in paths if regular_file(p)]
     if args.command == "r-files":
         print(
             json.dumps(
