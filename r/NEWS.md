@@ -23,6 +23,8 @@
 * Fails before the query when the snapshot folder cannot be written.
 * Adds `CKDATA_SNAPSHOTS` and `CKDATA_LOGIN`, which let an environment turn
   snapshots and browser sign-in off.
+* Requires dbplyr 2.6.1, which refuses `Inf` and `-Inf` in a query unless the
+  backend says how to write them. ckdata writes them as Athena doubles.
 
 # ckdata 0.1.0
 

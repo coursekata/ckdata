@@ -26,7 +26,7 @@ Imports:
     cachem,
     cli,
     DBI (>= 1.3.0),
-    dbplyr (>= 2.6.0),
+    dbplyr (>= 2.6.1),
     digest,
     dplyr (>= 1.1.0),
     fs,
