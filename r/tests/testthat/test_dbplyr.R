@@ -100,6 +100,18 @@ test_that("floor_date uses native units and honors the R week start", {
   )
 })
 
+test_that("comparing a column with infinity sends Athena a typed literal", {
+  con <- dialect_connection()
+  expect_identical(
+    as.character(dbplyr::translate_sql(x < Inf, con = con)),
+    "\"x\" < CAST('Infinity' AS DOUBLE)"
+  )
+  expect_identical(
+    as.character(dbplyr::translate_sql(x > -Inf, con = con)),
+    "\"x\" > CAST('-Infinity' AS DOUBLE)"
+  )
+})
+
 test_that("Athena scalar translations handle NULL and signed infinity", {
   con <- dialect_connection()
   expect_identical(
@@ -269,10 +281,6 @@ test_that("inline mixed doubles are typed before VALUES inference and map NaN to
   )
   expect_identical(query$lazy_query$x, values)
   expect_null(query$lazy_query$col_types)
-  expect_identical(
-    as.character(dbplyr::translate_sql(Inf, con = fixture$con)),
-    "'Infinity'"
-  )
   expect_identical(
     as.character(dbplyr::translate_sql(NaN, con = fixture$con)),
     "NULL"

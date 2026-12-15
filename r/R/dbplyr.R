@@ -28,6 +28,10 @@ datetime_literal <- function(x) {
 sql_escape_date.sql_dialect_ckdata <- function(con, x) date_literal(x)
 #' @exportS3Method dbplyr::sql_escape_datetime
 sql_escape_datetime.sql_dialect_ckdata <- function(con, x) datetime_literal(x)
+#' @exportS3Method dbplyr::sql_escape_infinity
+sql_escape_infinity.sql_dialect_ckdata <- function(con, x) {
+  parameter_literals(con, x)
+}
 
 approximation_required <- function(name, replacement) {
   force(name)
