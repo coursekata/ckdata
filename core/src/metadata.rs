@@ -4,28 +4,8 @@ use crate::{Connection, Error};
 
 const CATALOG: &str = "AwsDataCatalog";
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ColumnMetadata {
-    pub name: String,
-    /// Athena's type description is retained without guessing an Arrow type.
-    pub data_type: Option<String>,
-    pub comment: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TableMetadata {
-    pub name: String,
-    pub table_type: Option<String>,
-    pub columns: Vec<ColumnMetadata>,
-    pub partition_keys: Vec<ColumnMetadata>,
-}
-
-/// At most fifty tables. The caller controls how many pages to retain.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TablePage {
-    pub tables: Vec<TableMetadata>,
-    pub next_token: Option<String>,
-}
+pub use aws_sdk_athena::operation::list_table_metadata::ListTableMetadataOutput as TablePage;
+pub use aws_sdk_athena::types::{Column as ColumnMetadata, TableMetadata};
 
 impl Connection {
     /// Inspect this connection's workgroup configuration without submitting SQL.
@@ -33,6 +13,19 @@ impl Connection {
     pub async fn workgroup_configuration(
         &self,
     ) -> Result<aws_sdk_athena::types::WorkGroupConfiguration, Error> {
+        let response = self.workgroup_response().await?;
+        let group = response
+            .work_group
+            .filter(|group| group.state() == Some(&aws_sdk_athena::types::WorkGroupState::Enabled))
+            .ok_or(Error::InvalidServiceResponse("GetWorkGroup"))?;
+        group
+            .configuration
+            .ok_or(Error::InvalidServiceResponse("GetWorkGroup"))
+    }
+
+    pub async fn workgroup_response(
+        &self,
+    ) -> Result<aws_sdk_athena::operation::get_work_group::GetWorkGroupOutput, Error> {
         let client = aws_sdk_athena::Client::from_conf(
             aws_sdk_athena::config::Builder::from(self.aws_config())
                 .timeout_config(
@@ -56,14 +49,7 @@ impl Connection {
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
             })?;
-        let group = response
-            .work_group()
-            .filter(|group| group.state() == Some(&aws_sdk_athena::types::WorkGroupState::Enabled))
-            .ok_or(Error::InvalidServiceResponse("GetWorkGroup"))?;
-        group
-            .configuration()
-            .cloned()
-            .ok_or(Error::InvalidServiceResponse("GetWorkGroup"))
+        Ok(response)
     }
 
     /// Discover table metadata without submitting a query or fetching result rows.
@@ -86,18 +72,21 @@ impl Connection {
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
             })?;
-        Ok(TablePage {
-            tables: response
-                .table_metadata_list()
-                .iter()
-                .map(TableMetadata::from)
-                .collect(),
-            next_token: response.next_token().map(str::to_owned),
-        })
+        Ok(response)
     }
 
     /// Open a table's catalog description. This never runs SELECT or UNLOAD.
     pub async fn table_metadata(&self, table: &str) -> Result<TableMetadata, Error> {
+        self.table_metadata_response(table)
+            .await?
+            .table_metadata
+            .ok_or(Error::InvalidServiceResponse("GetTableMetadata"))
+    }
+
+    pub async fn table_metadata_response(
+        &self,
+        table: &str,
+    ) -> Result<aws_sdk_athena::operation::get_table_metadata::GetTableMetadataOutput, Error> {
         if table.trim().is_empty() || table.chars().any(char::is_control) {
             return Err(Error::InvalidSetting("table"));
         }
@@ -118,34 +107,6 @@ impl Connection {
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
             })?;
-        response
-            .table_metadata()
-            .map(TableMetadata::from)
-            .ok_or(Error::InvalidServiceResponse("GetTableMetadata"))
-    }
-}
-
-impl From<&aws_sdk_athena::types::Column> for ColumnMetadata {
-    fn from(column: &aws_sdk_athena::types::Column) -> Self {
-        Self {
-            name: column.name().to_owned(),
-            data_type: column.r#type().map(str::to_owned),
-            comment: column.comment().map(str::to_owned),
-        }
-    }
-}
-
-impl From<&aws_sdk_athena::types::TableMetadata> for TableMetadata {
-    fn from(table: &aws_sdk_athena::types::TableMetadata) -> Self {
-        Self {
-            name: table.name().to_owned(),
-            table_type: table.table_type().map(str::to_owned),
-            columns: table.columns().iter().map(ColumnMetadata::from).collect(),
-            partition_keys: table
-                .partition_keys()
-                .iter()
-                .map(ColumnMetadata::from)
-                .collect(),
-        }
+        Ok(response)
     }
 }

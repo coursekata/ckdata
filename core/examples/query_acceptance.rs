@@ -199,10 +199,10 @@ fn identity_matches(identity: &CallerIdentity, account: &str, role: &str) -> boo
     else {
         return false;
     };
-    identity.account == account
-        && identity
-            .arn
-            .starts_with(&format!("arn:aws:sts::{account}:assumed-role/{role_name}/"))
+    identity.account() == Some(account)
+        && identity.arn().is_some_and(|arn| {
+            arn.starts_with(&format!("arn:aws:sts::{account}:assumed-role/{role_name}/"))
+        })
 }
 
 fn safe_core_error(error: Error) -> String {
@@ -448,7 +448,10 @@ async fn checks(
             .table_metadata(table)
             .await
             .map_err(safe_core_error)?;
-        require(!metadata.columns.is_empty(), "table has no catalog columns")?;
+        require(
+            !metadata.columns().is_empty(),
+            "table has no catalog columns",
+        )?;
         println!("PASS table and column metadata without query submission");
         if synthetic_table {
             let table = format!("\"{}\"", table.replace('"', "\"\""));
@@ -856,10 +859,10 @@ mod tests {
 
     #[test]
     fn admitted_operators_can_be_in_another_account() {
-        let identity = CallerIdentity {
-            account: "111111111111".into(),
-            arn: "arn:aws:sts::111111111111:assumed-role/operator/session".into(),
-        };
+        let identity = CallerIdentity::builder()
+            .account("111111111111")
+            .arn("arn:aws:sts::111111111111:assumed-role/operator/session")
+            .build();
         assert!(operator_matches(
             &identity,
             "arn:aws:iam::111111111111:role/path/operator"
@@ -1049,10 +1052,10 @@ mod tests {
 
     #[test]
     fn identity_fence_matches_exact_role_name_and_account() {
-        let identity = CallerIdentity {
-            account: "000000000000".into(),
-            arn: "arn:aws:sts::000000000000:assumed-role/test-reader/session".into(),
-        };
+        let identity = CallerIdentity::builder()
+            .account("000000000000")
+            .arn("arn:aws:sts::000000000000:assumed-role/test-reader/session")
+            .build();
         assert!(identity_matches(
             &identity,
             "000000000000",

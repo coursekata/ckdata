@@ -366,14 +366,14 @@ impl NativeConnection {
                 result = async {
                     if let Some(table) = table {
                         let table = connection.table_metadata(&table).await?;
-                        return Ok(Completion::Columns(table.columns.into_iter().chain(table.partition_keys)
-                            .map(|column| (column.name, column.data_type.unwrap_or_default())).collect()));
+                        return Ok(Completion::Columns(table.columns.unwrap_or_default().into_iter().chain(table.partition_keys.unwrap_or_default())
+                            .map(|column| (column.name, column.r#type.unwrap_or_default())).collect()));
                     }
                     let mut tables = Vec::new();
                     let mut token = None;
                     loop {
                         let page = connection.table_page(token.as_deref()).await?;
-                        tables.extend(page.tables.into_iter().map(|table| table.name));
+                        tables.extend(page.table_metadata_list.unwrap_or_default().into_iter().map(|table| table.name));
                         token = page.next_token;
                         if token.is_none() { return Ok(Completion::Tables(tables)); }
                     }

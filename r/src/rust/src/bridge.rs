@@ -338,14 +338,15 @@ fn native_login_complete(object: Robj, success: bool) -> Result<()> {
 fn columns(table: ckdata::TableMetadata) -> List {
     let columns: Vec<_> = table
         .columns
+        .unwrap_or_default()
         .into_iter()
-        .chain(table.partition_keys)
+        .chain(table.partition_keys.unwrap_or_default())
         .collect();
     list!(
         name = columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(),
         data_type = columns
             .iter()
-            .map(|c| c.data_type.clone().unwrap_or_default())
+            .map(|c| c.r#type.clone().unwrap_or_default())
             .collect::<Vec<_>>()
     )
 }
@@ -485,7 +486,7 @@ fn native_metadata(object: Robj, schema: String, table: Option<String>) -> Resul
                 let mut token = None;
                 loop {
                     let page = connection.table_page(token.as_deref()).await.map_err(NativeFailure::from)?;
-                    tables.extend(page.tables.into_iter().map(|table| table.name));
+                    tables.extend(page.table_metadata_list.unwrap_or_default().into_iter().map(|table| table.name));
                     token = page.next_token;
                     if token.is_none() { return Ok(Completion::Tables(tables)); }
                 }

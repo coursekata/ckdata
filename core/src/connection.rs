@@ -6,11 +6,7 @@ use aws_types::region::Region;
 
 use crate::{ConnectionOptions, Error};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CallerIdentity {
-    pub account: String,
-    pub arn: String,
-}
+pub use aws_sdk_sts::operation::get_caller_identity::GetCallerIdentityOutput as CallerIdentity;
 
 /// Connection configuration and AWS-managed renewable credential providers.
 /// Construction resolves credentials; it does not submit an Athena query.
@@ -154,18 +150,15 @@ impl Connection {
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
             })?;
-        let account = identity
+        identity
             .account()
             .filter(|account| account.len() == 12 && account.bytes().all(|ch| ch.is_ascii_digit()))
             .ok_or(Error::InvalidServiceResponse("GetCallerIdentity"))?;
-        let arn = identity
+        identity
             .arn()
             .filter(|arn| !arn.is_empty())
             .ok_or(Error::InvalidServiceResponse("GetCallerIdentity"))?;
-        let identity = CallerIdentity {
-            account: account.to_owned(),
-            arn: arn.to_owned(),
-        };
+
         if let Some(role) = &self.options.role_arn {
             validate_role_identity(&identity, role)?;
         }
@@ -197,10 +190,13 @@ fn validate_role_identity(identity: &CallerIdentity, role: &str) -> Result<(), E
     let parts: Vec<_> = role.splitn(6, ':').collect();
     let name = parts[5].rsplit('/').next().unwrap();
     let prefix = format!("arn:{}:sts::{}:assumed-role/{name}/", parts[1], parts[4]);
-    if identity.account != parts[4] || !identity.arn.starts_with(&prefix) {
+    let actual = identity
+        .arn()
+        .ok_or(Error::InvalidServiceResponse("GetCallerIdentity"))?;
+    if identity.account() != Some(parts[4]) || !actual.starts_with(&prefix) {
         return Err(Error::RoleIdentityMismatch {
             expected: role.to_owned(),
-            actual: identity.arn.clone(),
+            actual: actual.to_owned(),
         });
     }
     Ok(())
