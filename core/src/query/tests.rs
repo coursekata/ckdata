@@ -58,7 +58,7 @@ fn replay(responses: Vec<(u16, Value)>) -> StaticReplayClient {
                     http::Request::new(SdkBody::empty()),
                     http::Response::builder()
                         .status(status)
-                        .header("content-type", "application/x-amz-json-1.1")
+                        .header("content-type", "application/json")
                         .header("x-amzn-requestid", "synthetic-id")
                         .body(SdkBody::from(body.to_string()))
                         .unwrap(),
@@ -80,17 +80,13 @@ async fn connection(http: StaticReplayClient) -> Connection {
 fn requests(http: &StaticReplayClient) -> Vec<(String, Value)> {
     http.actual_requests()
         .map(|request| {
-            (
-                request
-                    .headers()
-                    .get("x-amz-target")
-                    .unwrap()
-                    .rsplit('.')
-                    .next()
-                    .unwrap()
-                    .to_owned(),
-                serde_json::from_slice(request.body().bytes().unwrap()).unwrap(),
-            )
+            let uri = request.uri().parse::<http::Uri>().unwrap();
+            let route = format!("{} {}", request.method(), uri.path());
+            let body = match request.body().bytes().unwrap() {
+                [] => Value::Null,
+                bytes => serde_json::from_slice(bytes).unwrap(),
+            };
+            (route, body)
         })
         .collect()
 }
@@ -534,11 +530,11 @@ async fn unload_uses_workgroup_settings_unique_output_and_tracks_state_regressio
             .map(|(target, _)| target.as_str())
             .collect::<Vec<_>>(),
         [
-            "GetWorkGroup",
-            "StartQueryExecution",
-            "GetQueryExecution",
-            "GetQueryExecution",
-            "GetQueryExecution"
+            "GET /workgroups/synthetic",
+            "POST /query-executions",
+            "GET /query-executions/synthetic-query",
+            "GET /query-executions/synthetic-query",
+            "GET /query-executions/synthetic-query"
         ]
     );
     let start = &requests[1].1;
@@ -689,11 +685,8 @@ async fn deadline_stops_the_submitted_query_and_preserves_timeout_if_stop_fails(
             matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::TimedOut, cancellation, .. } if id == QUERY_ID && cancellation == expected)
         );
         assert_eq!(
-            requests(&http).last().unwrap(),
-            &(
-                "StopQueryExecution".into(),
-                json!({"QueryExecutionId": QUERY_ID})
-            )
+            requests(&http).last().unwrap().0,
+            format!("POST /query-executions/{QUERY_ID}/stop")
         );
     }
 }
@@ -705,26 +698,20 @@ async fn cancellation_during_submission_waits_for_query_id_then_stops() {
     let calls = observed.clone();
     let cancel = token.clone();
     let http = infallible_client_fn(move |request| {
-        let target = request.headers()["x-amz-target"]
-            .to_str()
-            .unwrap()
-            .rsplit('.')
-            .next()
-            .unwrap()
-            .to_owned();
-        calls.lock().unwrap().push(target.clone());
-        let body = match target.as_str() {
-            "GetWorkGroup" => workgroup(),
-            "StartQueryExecution" => {
+        let path = request.uri().path();
+        calls.lock().unwrap().push(path.to_owned());
+        let body = match path {
+            "/workgroups/synthetic" => workgroup(),
+            "/query-executions" => {
                 cancel.cancel();
                 json!({"QueryExecutionId": QUERY_ID})
             }
-            "StopQueryExecution" => json!({}),
+            "/query-executions/synthetic-query/stop" => json!({}),
             other => panic!("unexpected request {other}"),
         };
         http::Response::builder()
             .status(200)
-            .header("content-type", "application/x-amz-json-1.1")
+            .header("content-type", "application/json")
             .body(body.to_string())
             .unwrap()
     });
@@ -743,7 +730,11 @@ async fn cancellation_during_submission_waits_for_query_id_then_stops() {
     );
     assert_eq!(
         *observed.lock().unwrap(),
-        ["GetWorkGroup", "StartQueryExecution", "StopQueryExecution"]
+        [
+            "/workgroups/synthetic",
+            "/query-executions",
+            "/query-executions/synthetic-query/stop"
+        ]
     );
 }
 
@@ -1037,15 +1028,15 @@ async fn submission_transport_failure_retains_token_and_marks_the_outcome_unknow
             .iter()
             .filter_map(|event| event["action"].get("Request"))
             .map(|request| {
-                request["request"]["headers"]["x-amz-target"][0]
+                let uri = request["request"]["uri"]
                     .as_str()
                     .unwrap()
+                    .parse::<http::Uri>()
+                    .unwrap();
+                uri.path().to_owned()
             })
             .collect::<Vec<_>>(),
-        [
-            "AmazonAthena.GetWorkGroup",
-            "AmazonAthena.StartQueryExecution"
-        ]
+        ["/workgroups/synthetic", "/query-executions"]
     );
     let body = events
         .iter()
@@ -1128,7 +1119,10 @@ async fn polling_failure_unknown_state_and_misdirected_manifest_request_a_stop()
         assert!(
             matches!(error, Error::QueryInterrupted { query_id: Some(id), cancellation: CancellationStatus::Requested, .. } if id == QUERY_ID)
         );
-        assert_eq!(requests(&http).last().unwrap().0, "StopQueryExecution");
+        assert_eq!(
+            requests(&http).last().unwrap().0,
+            format!("POST /query-executions/{QUERY_ID}/stop")
+        );
     }
 }
 
@@ -1217,8 +1211,8 @@ async fn sdk_transient_retries_keep_submission_token_and_destination_unchanged()
         .unwrap();
     let requests = requests(&http);
     assert_eq!(requests.len(), 5);
-    assert_eq!(requests[1].0, "StartQueryExecution");
-    assert_eq!(requests[1].1, requests[2].1);
-    assert_eq!(requests[3].0, "GetQueryExecution");
-    assert_eq!(requests[3].1, requests[4].1);
+    assert_eq!(requests[1].0, "POST /query-executions");
+    assert_eq!(requests[1], requests[2]);
+    assert_eq!(requests[3].0, format!("GET /query-executions/{QUERY_ID}"));
+    assert_eq!(requests[3], requests[4]);
 }

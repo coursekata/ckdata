@@ -295,7 +295,7 @@ fn json_replay(responses: &[(u16, &str)]) -> StaticReplayClient {
                     http::Request::new(SdkBody::empty()),
                     http::Response::builder()
                         .status(*status)
-                        .header("content-type", "application/x-amz-json-1.1")
+                        .header("content-type", "application/json")
                         .body(SdkBody::from(*body))
                         .unwrap(),
                 )
@@ -339,28 +339,33 @@ async fn catalog_discovery_preserves_types_and_paginates_without_submitting_quer
     assert_eq!(first.table_metadata_list()[0].name, "types");
     assert_eq!(second.table_metadata_list()[0].name, "other");
     assert_eq!(second.next_token, None);
-    let requests: Vec<_> = http
+    let uris: Vec<_> = http
         .actual_requests()
         .map(|request| {
-            (
-                request.headers().get("x-amz-target").unwrap().to_owned(),
-                String::from_utf8_lossy(request.body().bytes().unwrap()).into_owned(),
-            )
+            assert_eq!(request.method(), "GET");
+            request.uri().parse::<http::Uri>().unwrap()
         })
         .collect();
-    assert_eq!(requests.len(), 3);
-    assert!(requests[0].0.ends_with("GetTableMetadata"));
-    assert!(requests[1].0.ends_with("ListTableMetadata"));
-    assert!(requests[2].0.ends_with("ListTableMetadata"));
-    assert!(!requests.iter().any(|(target, _)| target.contains("Query")));
-    assert!(
-        requests
-            .iter()
-            .all(|(_, body)| body.contains("synthetic_schema")
-                && body.contains("synthetic-workgroup"))
-    );
-    assert!(requests[1].1.contains("\"MaxResults\":50"));
-    assert!(requests[2].1.contains("\"NextToken\":\"synthetic-next\""));
+    let tables = "/data-catalogs/AwsDataCatalog/databases/synthetic_schema/tables";
+    assert_eq!(uris.len(), 3);
+    assert_eq!(uris[0].path(), format!("{tables}/types"));
+    for uri in &uris {
+        assert!(
+            uri.query()
+                .unwrap()
+                .split('&')
+                .any(|p| p == "WorkGroup=synthetic-workgroup")
+        );
+    }
+    for (uri, expected_token) in uris[1..].iter().zip([None, Some("synthetic-next")]) {
+        assert_eq!(uri.path(), tables);
+        let mut params = uri.query().unwrap().split('&');
+        assert!(params.clone().any(|p| p == "MaxResults=50"));
+        assert_eq!(
+            params.find_map(|p| p.strip_prefix("NextToken=")),
+            expected_token
+        );
+    }
 }
 
 #[tokio::test]
@@ -577,7 +582,7 @@ async fn sdk_clients_share_role_credentials_and_renew_after_expiry_without_sourc
             );
             (
                 200,
-                "application/x-amz-json-1.1",
+                "application/json",
                 r#"{"WorkGroup":{"Name":"synthetic","State":"ENABLED","Configuration":{}}}"#.into(),
             )
         };
