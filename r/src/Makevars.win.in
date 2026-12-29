@@ -5,7 +5,7 @@ RUST_CRAN_FLAGS = @CRAN_FLAGS@
 RUST_PROFILE = @PROFILE@
 RUST_PANIC_EXPORTS = @PANIC_EXPORTS@
 RUST_CLEAN_TARGET = @CLEAN_TARGET@
-RUST_PLATFORM_LIBS = -lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll
+RUST_PLATFORM_LIBS = @LINK_FLAGS@ -lws2_32 -ladvapi32 -luserenv -lbcrypt -lntdll
 RUST_PREPARE = mkdir -p "$(TARGET_DIR)/libgcc_mock"; \
 	touch "$(TARGET_DIR)/libgcc_mock/libgcc_eh.a"; \
 	export LIBRARY_PATH="$(LIBRARY_PATH);$$(cd "$(TARGET_DIR)" && pwd -P)/libgcc_mock"
