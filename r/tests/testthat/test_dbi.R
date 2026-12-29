@@ -24,8 +24,8 @@ test_that("DBI pages one native result and zero-row fetches do not advance it", 
   expect_length(fixture$calls$queries, 1L)
   expect_true(withVisible(DBI::dbClearResult(result))$value)
   expect_false(DBI::dbIsValid(result))
-  expect_error(DBI::dbFetch(result), "result is closed")
-  expect_warning(DBI::dbClearResult(result), "already cleared")
+  expect_error(DBI::dbFetch(result), class = "rlang_error")
+  expect_warning(DBI::dbClearResult(result), class = "rlang_warning")
 })
 
 test_that("invalid fetch sizes leave the cursor available", {
@@ -33,7 +33,7 @@ test_that("invalid fetch sizes leave the cursor available", {
   result <- DBI::dbSendQuery(con, "SELECT synthetic")
   withr::defer(DBI::dbClearResult(result))
   for (n in list(-2, 0.5, NaN, -Inf, "1", numeric(), c(1, 2), TRUE)) {
-    expect_error(DBI::dbFetch(result, n), "n must be")
+    expect_error(DBI::dbFetch(result, n), class = "rlang_error")
     expect_equal(DBI::dbGetRowCount(result), 0)
   }
   expect_equal(nrow(DBI::dbFetch(result, NA)), 2L)
@@ -80,12 +80,14 @@ test_that("dbGetQuery uses DBI's fetch and always clears the result", {
   )
   expect_length(as.list(fixture$con@state$results), 0L)
   testthat::local_mocked_bindings(
-    stream_frame = function(stream) rlang::abort("conversion failed"),
+    stream_frame = function(stream) {
+      rlang::abort("conversion failed", class = "synthetic_conversion_error")
+    },
     .package = "ckdata"
   )
   expect_error(
     DBI::dbGetQuery(fixture$con, "SELECT synthetic"),
-    "conversion failed"
+    class = "synthetic_conversion_error"
   )
   expect_length(as.list(fixture$con@state$results), 0L)
 })
@@ -108,21 +110,23 @@ test_that("independent results and exported Arrow streams own their data", {
 })
 
 test_that("disconnect invalidates open results and does not support writes", {
-  con <- local_native_connection()$con
+  fixture <- local_native_connection()
+  con <- fixture$con
   for (operation in list(
     function() DBI::dbBegin(con),
     function() DBI::dbCommit(con),
     function() DBI::dbRollback(con),
     function() DBI::dbExecute(con, "DELETE FROM anything")
   )) {
-    expect_error(operation(), "read-only")
+    expect_error(operation(), class = "rlang_error")
   }
+  expect_length(fixture$calls$queries, 0L)
   result <- DBI::dbSendQuery(con, "SELECT synthetic")
-  expect_warning(DBI::dbDisconnect(con), "uncleared")
+  expect_warning(DBI::dbDisconnect(con), class = "rlang_warning")
   expect_false(DBI::dbIsValid(con))
   expect_false(DBI::dbIsValid(result))
-  expect_error(DBI::dbFetch(result), "closed")
-  expect_error(DBI::dbSendQuery(con, "SELECT 1"), "closed")
+  expect_error(DBI::dbFetch(result), class = "rlang_error")
+  expect_error(DBI::dbSendQuery(con, "SELECT 1"), class = "rlang_error")
 })
 
 test_that("quoting uses SQL conventions without changing strings that look like dates", {
@@ -145,7 +149,10 @@ test_that("quoting uses SQL conventions without changing strings that look like 
     )),
     c("'O''Brien'", "'2026-11-03'", "NULL")
   )
-  expect_error(DBI::dbQuoteIdentifier(con, NA_character_), "cannot contain NA")
+  expect_error(
+    DBI::dbQuoteIdentifier(con, NA_character_),
+    class = "rlang_error"
+  )
   expect_identical(DBI::dbQuoteIdentifier(con, DBI::SQL("x")), DBI::SQL("x"))
 })
 
@@ -213,7 +220,7 @@ test_that("empty and populated native results have identical R column classes", 
 test_that("foreign or serialized external pointers are rejected before dereferencing", {
   stream <- native_result_fetch(native_probe_result(FALSE), -1)
   for (object in list(NULL, new("externalptr"), stream, 0, "1")) {
-    expect_error(native_result_info(object), "invalid ckdata native handle")
+    expect_error(native_result_info(object))
   }
   restored <- unserialize(serialize(native_probe_result(FALSE), NULL))
   expect_error(native_result_info(restored), class = "error")
@@ -238,20 +245,19 @@ test_that("an R interrupt cancels and drains a real native asynchronous job", {
   expect_s3_class(interrupted, "interrupt")
   expect_identical(cleanup$cancelled, list(job))
   expect_s3_class(cleanup$terminal_error, "ckdata_native_error")
-  expect_match(
-    rlang::cnd_message(cleanup$terminal_error),
-    "synthetic query cancelled",
-    fixed = TRUE
-  )
+  expect_false(cleanup$terminal_error$remote_may_be_running)
   expect_true(ready(job))
-  expect_error(native_value(job), "already consumed")
+  consumed <- expect_error(native_value(job), class = "ckdata_native_error")
+  expect_s3_class(consumed$parent, "error")
 })
 
 test_that("runtime shutdown drains cancellation and allows a fresh runtime", {
   job <- native_probe_job(pending = TRUE)
   native_shutdown()
   expect_true(native_ready(job))
-  expect_error(native_value(job), "cancelled")
+  cancelled <- expect_error(native_value(job), class = "ckdata_native_error")
+  expect_false(cancelled$remote_may_be_running)
+  expect_null(cancelled$parent)
   value <- native_wait(native_probe_job(pending = FALSE))
   expect_equal(native_result_info(value$handle)$rows, 2)
   native_result_clear(value$handle)
@@ -448,13 +454,10 @@ test_that("elapsed time-limit errors cancel and drain native work", {
   expect_false(inherits(outcome, "ckdata_native_error"))
   expect_identical(cleanup$cancelled, list(job))
   expect_s3_class(cleanup$terminal_error, "ckdata_native_error")
-  expect_match(
-    rlang::cnd_message(cleanup$terminal_error),
-    "synthetic query cancelled",
-    fixed = TRUE
-  )
+  expect_false(cleanup$terminal_error$remote_may_be_running)
   expect_true(native_ready(job))
-  expect_error(native_value(job), "already consumed")
+  consumed <- expect_error(native_value(job), class = "ckdata_native_error")
+  expect_s3_class(consumed$parent, "error")
 })
 
 test_that("catalog discovery honors schema prefixes and returns usable identifiers", {

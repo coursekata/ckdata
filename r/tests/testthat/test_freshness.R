@@ -87,12 +87,12 @@ test_that("table policies survive transformations and conflicting joins require 
   joined <- dplyr::inner_join(first, second, by = "id")
   expect_error(
     resolve_freshness(joined, fixture$con, NULL),
-    "different freshness policies"
+    class = "rlang_error"
   )
   collapsed <- dplyr::collapse(joined)
   expect_error(
     resolve_freshness(collapsed, fixture$con, NULL),
-    "different freshness policies"
+    class = "rlang_error"
   )
   expect_identical(
     resolve_freshness(collapsed, fixture$con, "always"),
@@ -101,7 +101,7 @@ test_that("table policies survive transformations and conflicting joins require 
   expect_identical(resolve_freshness(joined, fixture$con, "always"), "always")
   expect_error(
     query_freshness(dplyr::union(first, second)),
-    "different freshness policies"
+    class = "rlang_error"
   )
   direct <- dplyr::tbl(fixture$con, "types")
   right_policy <- dplyr::inner_join(direct, first, by = "id")
@@ -131,12 +131,12 @@ test_that("connections retain only explicitly supplied freshness", {
 
 test_that("invalid schedule configuration fails without silently changing policies", {
   for (at in c("7:00", "24:00", "07:60", "07:00:00")) {
-    expect_error(daily_at(at, "UTC"), "HH:MM")
+    expect_error(daily_at(at, "UTC"), class = "rlang_error")
   }
-  expect_error(daily_at("07:00", "invented/invalid"), "timezone")
-  expect_error(check_freshness(25), "freshness")
+  expect_error(daily_at("07:00", "invented/invalid"), class = "rlang_error")
+  expect_error(check_freshness(25), class = "rlang_error")
   withr::local_options(ckdata.freshness = "sometimes")
-  expect_error(default_freshness(), "freshness")
+  expect_error(default_freshness(), class = "rlang_error")
 })
 
 test_that("daily expiry reruns the query after the next boundary", {

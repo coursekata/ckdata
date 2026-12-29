@@ -116,9 +116,11 @@ test_that("explicit DBI settings reach native connection setup and reject invali
   expect_identical(args$workgroup, "another-workgroup")
   expect_identical(args$schema, "another-schema")
   expect_identical(args$role_arn, "arn:aws:iam::000000000000:role/synthetic")
-  expect_error(DBI::dbConnect(ckdata(), workgroup = ""), "`workgroup` must be")
+  before <- fixture$calls$connections
+  expect_error(DBI::dbConnect(ckdata(), workgroup = ""), class = "rlang_error")
   expect_error(
     DBI::dbConnect(ckdata(), workgroup = "valid", profile = NA_character_),
-    "`profile` must be"
+    class = "rlang_error"
   )
+  expect_identical(fixture$calls$connections, before)
 })

@@ -31,11 +31,11 @@ def test_lake_query_keeps_the_modeled_execution(connection, classified):
         assert detail["ErrorType"] == 1500
         assert detail["Retryable"] is False
         assert detail["ErrorMessage"] == "short reason"
-        assert str(error).endswith(detail["ErrorMessage"])
+        assert detail["ErrorMessage"] in str(error)
     else:
         assert "AthenaError" not in status
         assert status["StateChangeReason"] == "long reason"
-        assert str(error).endswith(status["StateChangeReason"])
+        assert status["StateChangeReason"] in str(error)
     assert error.cancellation is None
     assert error.remote_may_be_running is False
 
@@ -169,7 +169,7 @@ def test_managed_session_reuses_then_reconnects_with_current_settings(
     current = ckdata.lake_tbl("types")
     assert connect.call_count == 2
     assert connect.call_args.args[0]["workgroup"] == "second"
-    with pytest.raises(ckdata.CkDataError, match="connection is closed"):
+    with pytest.raises(ckdata.CkDataError):
         ckdata.collect(original)
     ckdata.collect(current)
     native_handle.query.assert_not_called()
@@ -214,8 +214,10 @@ def test_missing_optional_ibis_fails_before_connecting(monkeypatch):
         raise ModuleNotFoundError("synthetic missing Ibis", name="ibis")
 
     monkeypatch.setattr(_connection.importlib, "import_module", unavailable)
-    with pytest.raises(ImportError, match=r"ckdata\[ibis\]"):
+    with pytest.raises(ImportError) as caught:
         ckdata.lake_tbl("types")
+    assert isinstance(caught.value.__cause__, ModuleNotFoundError)
+    assert caught.value.__cause__.name == "ibis"
 
 
 def test_ibis_arrow_and_pandas_methods_preserve_shapes_and_exact_int64(

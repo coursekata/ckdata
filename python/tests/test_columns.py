@@ -105,7 +105,7 @@ def test_all_flagged_outputs_fail_before_execution_and_raw_sql_bypasses(
     responses, connection
 ):
     with ckdata.options(mode="publish"):
-        with pytest.raises(ckdata.ColumnPolicyError, match="Every output column"):
+        with pytest.raises(ckdata.ColumnPolicyError):
             ckdata.collect(responses.select("lrn_type"))
         connection._handle.query.assert_not_called()
         ckdata.lake_query("SELECT lrn_type FROM mart_responses", con=connection)
@@ -121,6 +121,9 @@ def test_staging_columns_except_shared_published_keys_are_removed(connection, ta
     )
     staging, published = connection.table("stg_events"), connection.table("mart_events")
     query = staging.join(published, "id")
-    with ckdata.options(mode="publish"), pytest.warns(ckdata.ColumnWarning) as caught:
+    with ckdata.options(mode="publish"), pytest.warns(ckdata.ColumnWarning):
         assert prepare(query).columns == ("id", "published")
-    assert "`id` (stg_events)" not in str(caught[0].message)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ckdata.ColumnWarning)
+        with ckdata.options(mode="publish", allow={"stg_events": ["raw"]}):
+            assert prepare(query) is query

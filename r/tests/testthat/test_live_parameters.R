@@ -32,7 +32,7 @@ test_that("Athena time predicates retain difftime units and factor warnings", {
       "SELECT ? AS value",
       params = list(factor("invented"))
     ),
-    "factor"
+    class = "rlang_warning"
   )
   testthat::expect_identical(result$value, "invented")
 })

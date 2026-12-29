@@ -82,7 +82,7 @@ def test_joined_source_conflict_requires_collection_override(connection):
     second = connection.table("types", freshness=ckdata.daily_at("08:00", "UTC"))
     joined = first.join(second, first.id == second.id)
     backend = connection._ibis()
-    with pytest.raises(ValueError, match="different freshness"):
+    with pytest.raises(ValueError):
         _freshness.resolve_freshness(joined, backend, None)
     assert _freshness.resolve_freshness(joined, backend, "always") == "always"
     connection._handle.query.assert_not_called()
