@@ -127,6 +127,7 @@ enum Completion {
     Table(ckdata::TableMetadata),
     Tables(Vec<String>),
     Workgroup(WorkgroupInfo),
+    ObjectAccessible,
     Probe(NativeResult),
 }
 
@@ -396,6 +397,7 @@ fn completion_value(value: Completion) -> Result<Robj> {
         Completion::Table(value) => columns(value).into(),
         Completion::Tables(value) => value.into(),
         Completion::Workgroup(value) => value.into_list().into(),
+        Completion::ObjectAccessible => true.into(),
         Completion::Probe(value) => {
             list!(handle = ExternalPtr::new(value), query_id = "synthetic").into()
         }
@@ -505,6 +507,23 @@ fn native_metadata(object: Robj, schema: String, table: Option<String>) -> Resul
                     if token.is_none() { return Ok(Completion::Tables(tables)); }
                 }
             } => value
+        }
+    })
+}
+
+/// @noRd
+#[extendr]
+fn native_head_object(object: Robj, uri: String) -> Result<Robj> {
+    let login_allowed = handle::<NativeConnection>(object.clone())?.login_allowed;
+    let connection = connection(object)?;
+    let cancellation = QueryCancellation::new();
+    let cancel = cancellation.clone();
+    spawn(cancellation, login_allowed, async move {
+        tokio::select! {
+            _ = cancel.cancelled() => Err(NativeFailure::message("object request cancelled")),
+            value = connection.head_object(&uri) => {
+                value.map(|_| Completion::ObjectAccessible).map_err(NativeFailure::from)
+            }
         }
     })
 }
@@ -667,6 +686,7 @@ extendr_module! {
     fn native_shutdown;
     fn native_query;
     fn native_metadata;
+    fn native_head_object;
     fn native_workgroup;
     fn native_result_fetch;
     fn native_result_info;

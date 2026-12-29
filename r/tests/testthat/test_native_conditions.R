@@ -26,6 +26,34 @@ test_that("lake_query preserves Athena fields from a failed native job", {
   expect_false(cnd$remote_may_be_running)
 })
 
+test_that("an object check preserves the native failure without inventing a query", {
+  fixture <- local_native_connection()
+  response <- list(
+    SdkError = "ServiceError",
+    ResponseMetadata = list(HTTPStatusCode = 403L, RequestId = "synthetic")
+  )
+  testthat::local_mocked_bindings(
+    native_head_object = function(object, uri) {
+      native_probe_job(pending = FALSE)
+    },
+    native_job_value = function(job) {
+      list(
+        success = FALSE,
+        error = list(message = "synthetic", response = response)
+      )
+    },
+    .package = "ckdata"
+  )
+  cnd <- rlang::catch_cnd(
+    lake_check_object("s3://bucket/marker", con = fixture$con),
+    classes = "error"
+  )
+  expect_s3_class(cnd, "ckdata_native_error")
+  expect_false(inherits(cnd, "ckdata_query_failed"))
+  expect_null(cnd$query_id)
+  expect_identical(cnd$response, response)
+})
+
 test_that("an unclassified query failure retains its ID and unknown retry advice", {
   cnd <- rlang::catch_cnd(
     native_wait(native_probe_failed_query(FALSE)),

@@ -93,6 +93,29 @@ test_that("Athena catalog paths, table reads and Arrow binding use the DBI inter
   DBI::dbClearResult(result)
 })
 
+test_that("S3 denies HeadObject on the file read through Athena", {
+  context <- local_live_context()
+  deployment <- context$deployment
+  source <- DBI::dbGetQuery(
+    context$con,
+    'SELECT "$path" AS object_uri FROM types LIMIT 1'
+  )
+  paths <- paste0("s3://", deployment$bucket, "/", deployment$fixture_keys)
+  matched <- intersect(source$object_uri, paths)
+  expect_length(matched, 1L)
+
+  denial <- expect_error(
+    lake_check_object(matched[[1L]], con = context$con),
+    class = "ckdata_native_error"
+  )
+  expect_null(denial$query_id)
+  metadata <- denial$response$ResponseMetadata
+  expect_identical(metadata$HTTPStatusCode, 403L)
+  expect_true(
+    rlang::is_string(metadata$RequestId) && nzchar(metadata$RequestId)
+  )
+})
+
 test_that("DBI type names, quoting and interpolation execute correctly in Athena", {
   context <- local_live_context()
   con <- context$con
