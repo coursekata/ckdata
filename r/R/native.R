@@ -13,10 +13,21 @@ native_value <- function(job) {
     return(outcome$value)
   }
   error <- outcome$error
+  message <- error$message
+  if (!rlang::is_null(error$query_id)) {
+    status <- error$response$QueryExecution$Status
+    reason <- status$StateChangeReason
+    if (!rlang::is_string(reason) || !nzchar(reason)) {
+      reason <- status$AthenaError$ErrorMessage
+    }
+    if (rlang::is_string(reason) && nzchar(reason)) {
+      message <- paste0(message, ": ", reason)
+    }
+  }
   credentials_unavailable <- rlang::is_true(error$credentials_unavailable)
   rlang::abort(
     c(
-      error$message,
+      message,
       if (rlang::is_true(error$login_disabled)) {
         c(
           i = "Automatic SSO sign-in is disabled; reconnect with `login = TRUE`, or sign in using your preferred AWS method."
@@ -31,9 +42,12 @@ native_value <- function(job) {
     class = c(
       if (!rlang::is_null(error$sso_login)) "ckdata_sso_login_required",
       if (credentials_unavailable) "ckdata_credentials_unavailable",
+      if (!rlang::is_null(error$query_id)) "ckdata_query_failed",
       "ckdata_native_error"
     ),
     sso_login = error$sso_login,
+    query_id = error$query_id,
+    response = error$response,
     cancellation = error$cancellation,
     remote_may_be_running = error$remote_may_be_running
   )

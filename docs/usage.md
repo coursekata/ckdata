@@ -200,6 +200,20 @@ outputs can warn without being removed, and direct `lake_query()` SQL bypasses
 column checks. Both packages modify their native lazy queries; Rust handles
 execution without depending on dbplyr or Ibis.
 
+## AWS responses and failed queries
+
+When Athena reports a failed execution, catch `ckdata_query_failed` in R or `ckdata.QueryFailed` in Python. The same errors also reach handlers for `ckdata_native_error` and `ckdata.CkDataError`. The error's `query_id` identifies the failed execution, including a follow-up query to recover an empty result's schema.
+
+Read the SDK's nested fields directly. In R, `err$response$QueryExecution$Status$AthenaError$ErrorType` gives the numeric error type. In Python, use `err.response["QueryExecution"]["Status"].get("AthenaError", {}).get("ErrorType")`. Athena can omit the entire `AthenaError` block. The status can also contain a separate `StateChangeReason`. When the block exists, the SDK defaults an omitted `Retryable` flag to false.
+
+A failed AWS request can include a service code. Use `err$response$Error$Code` in R or `(getattr(err, "response", None) or {}).get("Error", {}).get("Code")` in Python. Either the response or the code can be absent. Use the code or execution status to decide how to handle a failure. The displayed reason comes from `StateChangeReason` when available, then `AthenaError.ErrorMessage`.
+
+Rust keeps the final Athena execution response on a successful query result. R and Python return the data in their usual formats and expose response details on errors. A rejected execution can include its response when the query ID and workgroup match. If a status request fails and ckdata attempts to stop the query, the error carries the original failure. Check `cancellation` separately for the stop outcome.
+
+These are SDK values. Request IDs appear under `ResponseMetadata` when available. Timestamps use seconds since the Unix epoch. R represents integer values outside the exact range of doubles as decimal strings.
+
+Responses can include SQL, execution parameters, and object paths. Avoid logging or sharing the full object. Credentials and signed authentication diagnostics stay out of the language bindings.
+
 ## Types, empty results and ordering
 
 Athena writes results as Parquet through UNLOAD. Empty results retain their

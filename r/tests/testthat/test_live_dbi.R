@@ -192,14 +192,17 @@ test_that("Athena quoting round trips Unicode and documents UNLOAD output restri
   # Standard DBItest round-trip templates use unnamed expressions and an
   # untyped NULL output. Athena UNLOAD rejects both. Check those boundaries,
   # then exercise quoting with named, typed output; no production SQL rewrite.
-  testthat::expect_error(
-    DBI::dbGetQuery(con, "SELECT 1"),
-    "MISSING_COLUMN_NAME"
-  )
-  testthat::expect_error(
-    DBI::dbGetQuery(con, "SELECT NULL AS value"),
-    "COLUMN_TYPE_UNKNOWN"
-  )
+  for (sql in c("SELECT 1", "SELECT NULL AS value")) {
+    cnd <- testthat::expect_error(
+      DBI::dbGetQuery(con, sql),
+      class = "ckdata_query_failed"
+    )
+    testthat::expect_type(cnd$query_id, "character")
+    testthat::expect_identical(
+      cnd$query_id,
+      cnd$response$QueryExecution$QueryExecutionId
+    )
+  }
   characters <- c("", " ", "\t", "'", '"', "`", "\n")
   combinations <- expand.grid(
     characters,

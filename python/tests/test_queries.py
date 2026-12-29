@@ -10,6 +10,36 @@ import pytest
 from ckdata import _native
 
 
+@pytest.mark.parametrize("classified", [True, False])
+def test_lake_query_keeps_the_modeled_execution(connection, classified):
+    connection._handle.query.return_value = _native._failed_query(classified)
+    with pytest.raises(ckdata.QueryFailed) as caught:
+        ckdata.lake_query("SELECT synthetic", con=connection)
+    error = caught.value
+    assert isinstance(error, ckdata.CkDataError)
+    assert not hasattr(error, "responses")
+    assert not hasattr(connection, "responses")
+    assert error.query_id == "synthetic-query"
+    execution = error.response["QueryExecution"]
+    assert execution["QueryExecutionId"] == error.query_id
+    assert execution["ExecutionParameters"] == ["parameter"]
+    status = execution["Status"]
+    if classified:
+        assert "StateChangeReason" not in status
+        detail = status["AthenaError"]
+        assert detail["ErrorCategory"] == 2
+        assert detail["ErrorType"] == 1500
+        assert detail["Retryable"] is False
+        assert detail["ErrorMessage"] == "short reason"
+        assert str(error).endswith(detail["ErrorMessage"])
+    else:
+        assert "AthenaError" not in status
+        assert status["StateChangeReason"] == "long reason"
+        assert str(error).endswith(status["StateChangeReason"])
+    assert error.cancellation is None
+    assert error.remote_may_be_running is False
+
+
 def test_discovery_and_sql_display_do_not_execute_and_collect_uses_displayed_sql(
     managed_connection, query_result, capsys
 ):

@@ -2,6 +2,7 @@ use pyo3::prelude::*;
 
 mod bridge;
 mod column_policy;
+mod response;
 mod test_support;
 
 /// The core version, then the Athena and S3 SDK versions.
@@ -20,5 +21,6 @@ fn ckdata_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     bridge::register(m)?;
     m.add_function(wrap_pyfunction!(column_policy::evaluate, m)?)?;
     m.add_function(wrap_pyfunction!(test_support::pending_job, m)?)?;
+    m.add_function(wrap_pyfunction!(test_support::failed_query, m)?)?;
     Ok(())
 }

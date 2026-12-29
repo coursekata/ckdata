@@ -12,6 +12,7 @@ use pyo3::types::PyDict;
 use pyo3_arrow::PyRecordBatchReader;
 
 pyo3::create_exception!(ckdata, CkDataError, PyRuntimeError);
+pyo3::create_exception!(ckdata, QueryFailed, CkDataError);
 
 type Outcome = Result<Completion, ckdata::Error>;
 type RuntimeSlot = (u32, Mutex<Option<tokio::runtime::Runtime>>);
@@ -130,8 +131,37 @@ fn target_dict(py: Python<'_>, target: ckdata::SsoLoginTarget) -> PyResult<Bound
 }
 
 fn native_error(py: Python<'_>, error: ckdata::Error, login: &SsoLogin) -> PyResult<PyErr> {
-    let failure = CkDataError::new_err(error.to_string());
+    let response = error.binding_response().map_err(runtime_error)?;
+    let failure = if let Some((query_id, execution)) = error.query_failure() {
+        let status = execution.query_execution().and_then(|query| query.status());
+        let reason = status.and_then(|status| {
+            status
+                .state_change_reason()
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    status
+                        .athena_error()?
+                        .error_message()
+                        .filter(|s| !s.is_empty())
+                })
+        });
+        let message = match reason {
+            Some(reason) => format!("{error}: {reason}"),
+            None => error.to_string(),
+        };
+        let failure = QueryFailed::new_err(message);
+        failure.value(py).setattr("query_id", query_id)?;
+        failure
+    } else {
+        CkDataError::new_err(error.to_string())
+    };
     let value = failure.value(py);
+    value.setattr(
+        "response",
+        response
+            .map(|data| crate::response::value(py, data))
+            .transpose()?,
+    )?;
     let target = match &error {
         ckdata::Error::SsoLoginRequired { target, .. } => Some(target.clone()),
         _ => login.required(),
@@ -410,6 +440,7 @@ impl NativeConnection {
 
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add("Error", module.py().get_type::<CkDataError>())?;
+    module.add("QueryFailed", module.py().get_type::<QueryFailed>())?;
     module.add_class::<NativeConnection>()?;
     module.add_class::<NativeJob>()?;
     module.add_function(wrap_pyfunction!(connect, module)?)?;
