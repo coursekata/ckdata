@@ -107,6 +107,16 @@ struct State {
     polls: usize,
 }
 
+impl State {
+    fn current_query_id(&self) -> &'static str {
+        match self.submissions.len() {
+            1 => "synthetic-query",
+            2 => "synthetic-recovery",
+            count => panic!("unexpected submission count {count}"),
+        }
+    }
+}
+
 fn nested_batch() -> RecordBatch {
     let details = DataType::Struct(
         vec![
@@ -574,10 +584,12 @@ impl ServiceFixture {
         request: &http::Request<aws_smithy_types::body::SdkBody>,
         state: &mut State,
     ) -> http::Response<Vec<u8>> {
-        if let Some(target) = request.headers().get("x-amz-target") {
-            let operation = target.to_str().unwrap().rsplit('.').next().unwrap();
-            state.requests.push(operation.to_owned());
-            self.athena(operation, request.body().bytes().unwrap(), state)
+        if request
+            .uri()
+            .host()
+            .is_some_and(|host| host.starts_with("athena."))
+        {
+            self.athena(request, state)
         } else if request.method() == http::Method::POST {
             self.sts(state)
         } else {
@@ -608,20 +620,45 @@ impl ServiceFixture {
         configuration
     }
 
-    fn athena(&self, operation: &str, body: &[u8], state: &mut State) -> http::Response<Vec<u8>> {
-        let body = match operation {
-            "GetWorkGroup" => {
+    fn athena(
+        &self,
+        request: &http::Request<aws_smithy_types::body::SdkBody>,
+        state: &mut State,
+    ) -> http::Response<Vec<u8>> {
+        let path = request
+            .uri()
+            .path()
+            .trim_start_matches('/')
+            .split('/')
+            .collect::<Vec<_>>();
+        let body = match (request.method().as_str(), path.as_slice()) {
+            ("GET", ["workgroups", "synthetic"]) => {
+                state.requests.push("GetWorkGroup".into());
                 json!({"WorkGroup": {"Name": "synthetic", "State": "ENABLED", "Configuration": {"ResultConfiguration": self.configuration()}}})
             }
-            "StartQueryExecution" => self.start_query(body, state),
-            "GetQueryExecution" => self.query_execution(state),
-            "GetQueryResults" => return self.manifest(body, state),
-            "StopQueryExecution" => {
-                let body: Value = serde_json::from_slice(body).unwrap();
-                assert_eq!(body["QueryExecutionId"], "synthetic-recovery");
+            ("POST", ["query-executions"]) => {
+                state.requests.push("StartQueryExecution".into());
+                self.start_query(request.body().bytes().unwrap(), state)
+            }
+            ("GET", ["query-executions", id]) => {
+                assert_eq!(*id, state.current_query_id());
+                state.requests.push("GetQueryExecution".into());
+                self.query_execution(state)
+            }
+            ("GET", ["query-executions", id, "results"]) => {
+                assert_eq!(*id, state.current_query_id());
+                state.requests.push("GetQueryResults".into());
+                return self.manifest(request.uri().query().unwrap(), state);
+            }
+            ("POST", ["query-executions", "synthetic-recovery", "stop"]) => {
+                state.requests.push("StopQueryExecution".into());
                 json!({})
             }
-            _ => panic!("unexpected operation {operation}"),
+            _ => panic!(
+                "unexpected Athena request {} {}",
+                request.method(),
+                request.uri()
+            ),
         };
         self.response(200, body.to_string().into_bytes(), true)
     }
@@ -662,17 +699,13 @@ impl ServiceFixture {
         {
             state.files = vec![b"not a parquet file".to_vec()];
         }
-        json!({"QueryExecutionId": if recovery { "synthetic-recovery" } else { "synthetic-query" }})
+        json!({"QueryExecutionId": state.current_query_id()})
     }
 
     fn query_execution(&self, state: &mut State) -> Value {
         state.polls += 1;
         let recovery = state.submissions.len() > 1;
-        let query_id = if recovery {
-            "synthetic-recovery"
-        } else {
-            "synthetic-query"
-        };
+        let query_id = state.current_query_id();
         let mut actual = self.configuration();
         actual["OutputLocation"] = json!(format!("{OUTPUT}synthetic-query.txt"));
         let mut value = json!({"QueryExecution": {"QueryExecutionId": query_id, "WorkGroup": "synthetic", "Status": {"State": "SUCCEEDED"}, "Statistics": {"DataManifestLocation": format!("{OUTPUT}{query_id}-manifest.csv")}, "ResultConfiguration": actual}});
@@ -698,29 +731,24 @@ impl ServiceFixture {
         value
     }
 
-    fn manifest(&self, body: &[u8], state: &mut State) -> http::Response<Vec<u8>> {
-        let body: Value = serde_json::from_slice(body).unwrap();
+    fn manifest(&self, query: &str, state: &mut State) -> http::Response<Vec<u8>> {
         let recovery = state.submissions.len() > 1;
-        assert_eq!(
-            body["QueryExecutionId"],
-            if recovery {
-                "synthetic-recovery"
-            } else {
-                "synthetic-query"
-            }
+        assert!(
+            query
+                .split('&')
+                .any(|p| p == "QueryResultType=DATA_MANIFEST")
         );
-        assert_eq!(body["QueryResultType"], "DATA_MANIFEST");
         if matches!(self.mode, Mode::MissingResultSet) {
             return http::Response::builder()
                 .status(200)
-                .header("content-type", "application/x-amz-json-1.1")
+                .header("content-type", "application/json")
                 .body(b"{}".to_vec())
                 .unwrap();
         }
         if matches!(self.mode, Mode::ManifestFailure) {
             return http::Response::builder()
                 .status(400)
-                .header("content-type", "application/x-amz-json-1.1")
+                .header("content-type", "application/json")
                 .body(br#"{"__type":"InvalidRequestException","Message":"synthetic manifest detail"}"#.to_vec())
                 .unwrap();
         }
@@ -731,8 +759,9 @@ impl ServiceFixture {
             if (self.mode.fileless() && !recovery) || matches!(self.mode, Mode::NoFilesAgain) {
                 json!({"ResultSet": {}})
             } else {
-                let part = body["NextToken"]
-                    .as_str()
+                let part = query
+                    .split('&')
+                    .find_map(|p| p.strip_prefix("NextToken="))
                     .map(|token| token.parse::<usize>().unwrap())
                     .unwrap_or(0);
                 let mut rows = Vec::new();

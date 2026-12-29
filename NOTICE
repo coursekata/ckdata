@@ -1,6 +1,6 @@
 Third-party attribution notices for ckdata
 
-arrow-array 60.1.0, arrow-buffer 60.1.0, arrow-cast 60.1.0, arrow-cmp 60.1.0, arrow-data 60.1.0, arrow-ipc 60.1.0, arrow-ord 60.1.0, arrow-schema 60.1.0, arrow-select 60.1.0, parquet 60.1.0
+arrow-array 60.2.0, arrow-buffer 60.2.0, arrow-cast 60.2.0, arrow-cmp 60.2.0, arrow-data 60.2.0, arrow-ipc 60.2.0, arrow-ord 60.2.0, arrow-schema 60.2.0, arrow-select 60.2.0, parquet 60.2.0
 
 Apache Arrow
 Copyright 2016-2026 The Apache Software Foundation

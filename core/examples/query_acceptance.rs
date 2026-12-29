@@ -979,9 +979,9 @@ mod tests {
                     ("text/xml", assumed),
                     ("text/xml", assumed),
                     ("text/xml", reader),
-                    ("application/x-amz-json-1.1", group.as_str()),
+                    ("application/json", group.as_str()),
                     // Keep the first forbidden attempt visible in the trace.
-                    ("application/x-amz-json-1.1", "{}"),
+                    ("application/json", "{}"),
                 ]
                 .into_iter()
                 .map(|(kind, body)| {
@@ -1019,11 +1019,25 @@ mod tests {
             let result = run_with_loader(args, |_, _| async { config }).await;
             std::fs::remove_file(path).unwrap();
             assert!(result.is_err(), "{field}");
-            let targets: Vec<_> = http
+            let athena: Vec<_> = http
                 .actual_requests()
-                .filter_map(|request| request.headers().get("x-amz-target"))
+                .map(|request| {
+                    (
+                        request.method(),
+                        request.uri().parse::<http::Uri>().unwrap(),
+                    )
+                })
+                .filter(|(_, uri)| uri.host().is_some_and(|host| host.starts_with("athena.")))
+                .map(|(method, uri)| (method, uri.path().to_owned()))
                 .collect();
-            assert_eq!(targets, ["AmazonAthena.GetWorkGroup"], "{field}");
+            assert_eq!(
+                athena,
+                [(
+                    "GET",
+                    "/workgroups/ck-datalake-tst-ckdata-internal".to_owned()
+                )],
+                "{field}"
+            );
         }
     }
 
