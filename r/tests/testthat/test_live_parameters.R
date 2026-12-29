@@ -125,10 +125,14 @@ test_that("Athena native binding supports rebinding, vectors, nulls and empty ve
     "SELECT CAST(? AS INTEGER) AS value",
     params = list("3")
   )
-  testthat::expect_error(
+  cnd <- testthat::expect_error(
     DBI::dbBind(result, list(c("1", "invented-invalid-integer"))),
-    "INVALID_CAST_ARGUMENT",
-    class = "ckdata_native_error"
+    class = "ckdata_query_failed"
+  )
+  testthat::expect_type(cnd$query_id, "character")
+  testthat::expect_identical(
+    cnd$query_id,
+    cnd$response$QueryExecution$QueryExecutionId
   )
   testthat::expect_identical(DBI::dbFetch(result)$value, 3L)
   DBI::dbBind(result, list("4"))

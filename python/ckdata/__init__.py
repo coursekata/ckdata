@@ -19,7 +19,7 @@ from ._errors import (
     StaleSnapshotWarning,
 )
 from ._freshness import daily_at, freshness_check
-from ._native import __version__
+from ._native import QueryFailed, __version__
 from ._native import _arrow_fixture as _arrow_fixture
 from ._native import _core_versions as _core_versions
 from ._settings import configure, options
@@ -41,6 +41,7 @@ __all__ = [
     "ColumnPolicyError",
     "ColumnWarning",
     "Connection",
+    "QueryFailed",
     "SignInError",
     "SnapshotError",
     "SnapshotWarning",

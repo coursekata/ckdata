@@ -77,6 +77,10 @@ native_probe_metadata <- function() .Call(wrap__native_probe_metadata)
 #' @noRd
 native_probe_job <- function(pending) .Call(wrap__native_probe_job, pending)
 
+#' A failed execution for testing R conditions without an AWS connection.
+#' @noRd
+native_probe_failed_query <- function(classified) .Call(wrap__native_probe_failed_query, classified)
+
 #' Offline sign-in metadata through the same conversion as pending jobs and errors.
 #' @noRd
 native_probe_login_targets <- function() .Call(wrap__native_probe_login_targets)

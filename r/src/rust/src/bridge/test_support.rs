@@ -103,6 +103,47 @@ fn native_probe_job(pending: bool) -> Result<Robj> {
     })
 }
 
+/// A failed execution for testing R conditions without an AWS connection.
+/// @noRd
+#[extendr]
+fn native_probe_failed_query(classified: bool) -> Result<Robj> {
+    spawn(QueryCancellation::new(), false, async move {
+        Err(NativeFailure::from(ckdata::Error::QueryFailed {
+            query_id: "synthetic-query".into(),
+            response: {
+                use ckdata::athena::{
+                    operation::get_query_execution::GetQueryExecutionOutput,
+                    types::{
+                        AthenaError, QueryExecution, QueryExecutionState, QueryExecutionStatus,
+                    },
+                };
+                let status = QueryExecutionStatus::builder()
+                    .state(QueryExecutionState::Failed)
+                    .set_state_change_reason((!classified).then(|| "long reason".into()))
+                    .set_athena_error(classified.then(|| {
+                        AthenaError::builder()
+                            .error_category(2)
+                            .error_type(1500)
+                            .retryable(false)
+                            .error_message("short reason")
+                            .build()
+                    }))
+                    .build();
+                let query = QueryExecution::builder()
+                    .query_execution_id("synthetic-query")
+                    .execution_parameters("parameter")
+                    .status(status)
+                    .build();
+                Box::new(
+                    GetQueryExecutionOutput::builder()
+                        .query_execution(query)
+                        .build(),
+                )
+            },
+        }))
+    })
+}
+
 /// Offline sign-in metadata through the same conversion as pending jobs and errors.
 /// @noRd
 #[extendr]
@@ -129,6 +170,7 @@ fn native_probe_login_targets() -> List {
             response: None
         })
         .into_list()
+        .expect("synthetic login failure")
     )
 }
 
@@ -138,5 +180,6 @@ extendr_module! {
     fn native_probe_workgroup;
     fn native_probe_metadata;
     fn native_probe_job;
+    fn native_probe_failed_query;
     fn native_probe_login_targets;
 }

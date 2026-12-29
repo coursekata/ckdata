@@ -1,4 +1,4 @@
-//! Offline Arrow fixture for compiled Python handoff tests.
+//! Offline fixtures for compiled Python handoff tests.
 use std::sync::Arc;
 
 use arrow_array::types::TimestampMillisecondType;
@@ -37,6 +37,47 @@ pub(super) fn arrow_fixture() -> PyResult<PyRecordBatchReader> {
     let schema = batch.schema();
     let reader = RecordBatchIterator::new(std::iter::once(Ok(batch)), schema);
     Ok(PyRecordBatchReader::new(Box::new(reader)))
+}
+
+/// A failed execution for testing Python exceptions without an AWS connection.
+#[pyfunction]
+#[pyo3(name = "_failed_query")]
+pub(super) fn failed_query(classified: bool) -> PyResult<super::bridge::NativeJob> {
+    super::bridge::spawn(ckdata::QueryCancellation::new(), false, async move {
+        Err(ckdata::Error::QueryFailed {
+            query_id: "synthetic-query".into(),
+            response: {
+                use ckdata::athena::{
+                    operation::get_query_execution::GetQueryExecutionOutput,
+                    types::{
+                        AthenaError, QueryExecution, QueryExecutionState, QueryExecutionStatus,
+                    },
+                };
+                let status = QueryExecutionStatus::builder()
+                    .state(QueryExecutionState::Failed)
+                    .set_state_change_reason((!classified).then(|| "long reason".into()))
+                    .set_athena_error(classified.then(|| {
+                        AthenaError::builder()
+                            .error_category(2)
+                            .error_type(1500)
+                            .retryable(false)
+                            .error_message("short reason")
+                            .build()
+                    }))
+                    .build();
+                let query = QueryExecution::builder()
+                    .query_execution_id("synthetic-query")
+                    .execution_parameters("parameter")
+                    .status(status)
+                    .build();
+                Box::new(
+                    GetQueryExecutionOutput::builder()
+                        .query_execution(query)
+                        .build(),
+                )
+            },
+        })
+    })
 }
 
 /// A pending worker for exercising Python interrupts without AWS access.

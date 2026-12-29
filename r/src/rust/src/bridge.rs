@@ -1,6 +1,7 @@
 //! R objects are created only on the R thread. Background jobs own Rust values
 //! and communicate completion through a mutex; R can process interrupts while
 //! the shared core completes a cancellation request.
+mod response;
 mod test_support;
 
 use std::collections::VecDeque;
@@ -18,6 +19,7 @@ type NativeValue = std::result::Result<Completion, NativeFailure>;
 
 struct NativeFailure {
     message: String,
+    source: Option<Box<ckdata::Error>>,
     sso_login: Option<ckdata::SsoLoginTarget>,
     credentials_unavailable: bool,
     login_disabled: bool,
@@ -39,6 +41,7 @@ impl NativeFailure {
     fn message(message: impl ToString) -> Self {
         Self {
             message: message.to_string(),
+            source: None,
             sso_login: None,
             credentials_unavailable: false,
             login_disabled: false,
@@ -47,14 +50,24 @@ impl NativeFailure {
         }
     }
 
-    fn into_list(self) -> List {
+    fn into_list(self) -> Result<List> {
+        let query = self
+            .source
+            .as_deref()
+            .and_then(ckdata::Error::query_failure);
+        let detail = match self.source.as_deref() {
+            Some(error) => error.binding_response().map_err(failure)?,
+            None => None,
+        };
         let cancellation = self.cancellation.map(|status| match status {
             ckdata::CancellationStatus::NotSubmitted => "not_submitted",
             ckdata::CancellationStatus::Requested => "requested",
             ckdata::CancellationStatus::Unconfirmed => "unconfirmed",
         });
-        list!(
+        Ok(list!(
             message = self.message,
+            query_id = Nullable::from(query.map(|(id, _)| id.to_owned())),
+            response = Nullable::from(detail.map(response::value).transpose()?),
             credentials_unavailable = self.credentials_unavailable,
             login_disabled = self.login_disabled,
             sso_login = self.sso_login.map_or_else(
@@ -63,7 +76,7 @@ impl NativeFailure {
             ),
             cancellation = cancellation.map_or_else(|| ().into_robj(), |value| value.into_robj()),
             remote_may_be_running = self.remote_may_be_running
-        )
+        ))
     }
 }
 
@@ -79,6 +92,7 @@ impl From<ckdata::Error> for NativeFailure {
             login_disabled: false,
             cancellation: error.cancellation_status(),
             remote_may_be_running: error.remote_query_may_be_running(),
+            source: Some(Box::new(error)),
         }
     }
 }
@@ -366,7 +380,7 @@ fn native_job_value(object: Robj) -> Result<List> {
         Err(mut error) => {
             error.sso_login = error.sso_login.or_else(|| job.login.required());
             error.login_disabled = error.sso_login.is_some() && !job.login.allowed();
-            Ok(list!(success = false, error = error.into_list()))
+            Ok(list!(success = false, error = error.into_list()?))
         }
     }
 }
