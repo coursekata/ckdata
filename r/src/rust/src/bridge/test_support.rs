@@ -66,22 +66,24 @@ fn native_probe_workgroup() -> List {
 /// @noRd
 #[extendr]
 fn native_probe_metadata() -> List {
-    let column = |name: &str, data_type: &str| ckdata::ColumnMetadata {
-        name: name.to_owned(),
-        data_type: Some(data_type.to_owned()),
-        comment: None,
+    let column = |name: &str, data_type: &str| {
+        ckdata::ColumnMetadata::builder()
+            .name(name)
+            .r#type(data_type)
+            .build()
+            .unwrap()
     };
-    columns(ckdata::TableMetadata {
-        name: "types".to_owned(),
-        table_type: None,
-        columns: vec![
-            column("id", "integer"),
-            column("s_null", "varchar"),
-            column("s_empty", "varchar"),
-            column("big", "bigint"),
-        ],
-        partition_keys: vec![column("ts", "timestamp")],
-    })
+    columns(
+        ckdata::TableMetadata::builder()
+            .name("types")
+            .columns(column("id", "integer"))
+            .columns(column("s_null", "varchar"))
+            .columns(column("s_empty", "varchar"))
+            .columns(column("big", "bigint"))
+            .partition_keys(column("ts", "timestamp"))
+            .build()
+            .unwrap(),
+    )
 }
 
 /// Offline asynchronous fixture. Pending jobs complete only on cancellation.

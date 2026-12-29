@@ -193,14 +193,15 @@ async fn custom_sdk_configuration_has_explicit_profile_and_region_semantics() {
 }
 
 #[tokio::test]
-async fn identity_check_returns_only_account_and_arn_without_a_data_query() {
+async fn identity_check_retains_the_sdk_user_id_without_a_data_query() {
     let http = replay(200, r#"<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Account>000000000000</Account><Arn>arn:aws:sts::000000000000:assumed-role/synthetic/session</Arn><UserId>synthetic</UserId></GetCallerIdentityResult></GetCallerIdentityResponse>"#.into());
     let connection = Connection::from_config(options(), config(http.clone()))
         .await
         .unwrap();
     let identity = connection.caller_identity().await.unwrap();
-    assert_eq!(identity.account, "000000000000");
-    assert!(identity.arn.ends_with("/synthetic/session"));
+    assert_eq!(identity.user_id(), Some("synthetic"));
+    assert_eq!(identity.account(), Some("000000000000"));
+    assert!(identity.arn().unwrap().ends_with("/synthetic/session"));
     let requests: Vec<_> = http
         .actual_requests()
         .map(|request| String::from_utf8(request.body().bytes().unwrap().to_vec()).unwrap())
@@ -298,7 +299,7 @@ async fn catalog_discovery_preserves_types_and_paginates_without_submitting_quer
     let http = json_replay(&[
         (
             200,
-            r#"{"TableMetadata":{"Name":"types","TableType":"EXTERNAL_TABLE","Columns":[{"Name":"big","Type":"bigint","Comment":"invented"},{"Name":"future_type"}],"PartitionKeys":[{"Name":"day","Type":"date"}]}}"#,
+            r#"{"TableMetadata":{"Name":"types","Parameters":{"retained":"yes"},"TableType":"EXTERNAL_TABLE","Columns":[{"Name":"big","Type":"bigint","Comment":"invented"},{"Name":"future_type"}],"PartitionKeys":[{"Name":"day","Type":"date"}]}}"#,
         ),
         (
             200,
@@ -309,21 +310,24 @@ async fn catalog_discovery_preserves_types_and_paginates_without_submitting_quer
     let connection = Connection::from_config(options(), config(http.clone()))
         .await
         .unwrap();
-    let table = connection.table_metadata("types").await.unwrap();
-    assert_eq!(table.columns[0].data_type.as_deref(), Some("bigint"));
-    assert_eq!(table.columns[0].comment.as_deref(), Some("invented"));
+    let response = connection.table_metadata_response("types").await.unwrap();
+    let table = response.table_metadata().unwrap();
+    assert_eq!(table.parameters().unwrap()["retained"], "yes");
+    assert_eq!(table.columns()[0].r#type.as_deref(), Some("bigint"));
+    assert_eq!(table.columns()[0].comment.as_deref(), Some("invented"));
     assert_eq!(
-        table.columns[1].data_type, None,
+        table.columns()[1].r#type,
+        None,
         "missing metadata must not invent a type"
     );
-    assert_eq!(table.partition_keys[0].name, "day");
+    assert_eq!(table.partition_keys()[0].name, "day");
     let first = connection.table_page(None).await.unwrap();
     let second = connection
         .table_page(first.next_token.as_deref())
         .await
         .unwrap();
-    assert_eq!(first.tables[0].name, "types");
-    assert_eq!(second.tables[0].name, "other");
+    assert_eq!(first.table_metadata_list()[0].name, "types");
+    assert_eq!(second.table_metadata_list()[0].name, "other");
     assert_eq!(second.next_token, None);
     let requests: Vec<_> = http
         .actual_requests()
@@ -560,10 +564,10 @@ async fn sdk_clients_share_role_credentials_and_renew_after_expiry_without_sourc
 #[test]
 fn runtime_role_identity_must_agree_with_the_configured_target_without_guessing_iam_paths() {
     let role = "arn:aws:iam::111122223333:role/team/Reader";
-    let identity = CallerIdentity {
-        account: "111122223333".into(),
-        arn: "arn:aws:sts::111122223333:assumed-role/Reader/session".into(),
-    };
+    let identity = CallerIdentity::builder()
+        .account("111122223333")
+        .arn("arn:aws:sts::111122223333:assumed-role/Reader/session")
+        .build();
     validate_role_identity(&identity, role).unwrap();
     for arn in [
         "arn:aws:sts::111122223333:assumed-role/Other/session",
@@ -573,10 +577,10 @@ fn runtime_role_identity_must_agree_with_the_configured_target_without_guessing_
     ] {
         assert!(matches!(
             validate_role_identity(
-                &CallerIdentity {
-                    arn: arn.into(),
-                    ..identity.clone()
-                },
+                &CallerIdentity::builder()
+                    .set_account(identity.account.clone())
+                    .arn(arn)
+                    .build(),
                 role
             ),
             Err(Error::RoleIdentityMismatch { .. })
