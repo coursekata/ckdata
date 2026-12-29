@@ -1,3 +1,16 @@
+# ckdata 0.3.0
+
+* Catch `ckdata_query_failed` to inspect a failed Athena query. The condition
+  includes the query ID and the execution response. Existing handlers for
+  `ckdata_native_error` still catch these failures.
+* Failed AWS requests expose service details in the condition's `response`
+  when available. Responses can contain SQL, parameter values and
+  object paths. Avoid logging the full response.
+* Use `lake_check_object()` to check whether the current connection can read
+  an S3 object's metadata without downloading the object.
+* Windows source builds use Rust's bundled linker when an older GNU linker
+  would corrupt thread-local storage in `ckdata.dll`.
+
 # ckdata 0.2.0
 
 * Renames `collect_saved()` to `collect_using_snapshot()`. `freshness` now runs
