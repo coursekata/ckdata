@@ -44,6 +44,9 @@ native_query <- function(object, sql, timeout, parameters, schema_only) .Call(wr
 #' @noRd
 native_metadata <- function(object, schema, table) .Call(wrap__native_metadata, object, schema, table)
 
+#' @noRd
+native_head_object <- function(object, uri) .Call(wrap__native_head_object, object, uri)
+
 #' Inspect workgroup metadata for acceptance preflight without submitting SQL.
 #' @noRd
 native_workgroup <- function(object) .Call(wrap__native_workgroup, object)

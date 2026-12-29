@@ -63,6 +63,25 @@ lake_query <- function(sql, as = c("tibble", "arrow"), con = lake_con()) {
   tibble::as_tibble(DBI::dbGetQuery(con, sql), .name_repair = "minimal")
 }
 
+#' Check access to S3 object metadata
+#'
+#' Sends a HeadObject request with the connection's credentials, without
+#' downloading the object. A forbidden response can also mean the object
+#' does not exist when the caller lacks permission to list the bucket.
+#' @param uri An S3 object URI such as `s3://bucket/path/file.parquet`.
+#'   Use literal spaces in the object key. The key must be nonempty and
+#'   cannot contain `%`, `?`, `#`, backslashes, control characters or path
+#'   segments equal to `.` or `..`.
+#' @param con A ckdata DBI connection; defaults to the managed connection.
+#' @return Invisibly returns `TRUE` on success. A failed request signals a
+#'   `ckdata_native_error` with the AWS response when available.
+#' @export
+lake_check_object <- function(uri, con = lake_con()) {
+  uri <- single_string(uri, "uri")
+  check_connection(con)
+  invisible(native_wait(native_head_object(con@state$handle, uri)))
+}
+
 register_lake_table <- function(tbl) {
   entry <- lake_table_columns(tbl)
   lake_state$tables <- lake_state$tables |>

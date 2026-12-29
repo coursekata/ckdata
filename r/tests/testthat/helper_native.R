@@ -27,7 +27,10 @@ local_native_connection <- function(env = rlang::caller_env()) {
         calls$connections,
         list(c(settings, list(login = login_allowed)))
       )
-      structure(list(value = NULL), class = "metadata_fixture")
+      structure(
+        list(value = length(calls$connections)),
+        class = "metadata_fixture"
+      )
     },
     native_connection_info = info,
     native_query = function(object, sql, timeout, parameters, schema_only) {

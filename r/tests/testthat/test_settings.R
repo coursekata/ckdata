@@ -107,7 +107,7 @@ test_that("missing and blank workgroups fail before opening a native connection"
   expect_length(fixture$calls$connections, 1L)
 })
 
-test_that("managed table and SQL helpers share the configured session", {
+test_that("managed lake helpers share the configured session", {
   fixture <- local_native_connection()
   rlang::local_bindings(
     con = NULL,
@@ -128,6 +128,22 @@ test_that("managed table and SQL helpers share the configured session", {
   lake_query("SELECT id FROM types")
   lake_tbl("types")
   expect_identical(fixture$calls$queries, "SELECT id FROM types")
+  managed <- lake_con()@state$handle
+  explicit <- fixture$con@state$handle
+  expect_false(identical(managed, explicit))
+  handles <- list()
+  local_mocked_bindings(
+    native_head_object = function(object, uri) {
+      handles <<- c(handles, list(object))
+      expect_identical(uri, "s3://bucket/check")
+      structure(list(value = TRUE), class = "metadata_fixture")
+    }
+  )
+  result <- withVisible(lake_check_object("s3://bucket/check"))
+  expect_true(result$value)
+  expect_false(result$visible)
+  expect_true(lake_check_object("s3://bucket/check", con = fixture$con))
+  expect_identical(handles, list(managed, explicit))
   # The fixture opens one explicit connection; all managed calls share one more.
   expect_length(fixture$calls$connections, 2L)
   args <- tail(fixture$calls$connections, 1)[[1]]
