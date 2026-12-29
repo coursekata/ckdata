@@ -364,6 +364,59 @@ async fn catalog_discovery_preserves_types_and_paginates_without_submitting_quer
 }
 
 #[tokio::test]
+async fn object_metadata_uses_the_connection_and_preserves_a_bodyless_denial() {
+    let http = StaticReplayClient::new(
+        [200, 403]
+            .into_iter()
+            .map(|status| {
+                ReplayEvent::new(
+                    http::Request::new(SdkBody::empty()),
+                    http::Response::builder()
+                        .status(status)
+                        .header("x-amz-request-id", "synthetic")
+                        .header("x-amz-version-id", "marker-version")
+                        .body(SdkBody::empty())
+                        .unwrap(),
+                )
+            })
+            .collect(),
+    );
+    let connection = Connection::from_config(options(), config(http.clone()))
+        .await
+        .unwrap();
+    for invalid in ["s3://bucket/", "s3://bucket/../key", "https://bucket/key"] {
+        assert!(matches!(
+            connection.head_object(invalid).await,
+            Err(Error::InvalidSetting(_))
+        ));
+    }
+    let result = connection
+        .head_object("s3://bucket/allowed/marker")
+        .await
+        .unwrap();
+    assert_eq!(result.version_id(), Some("marker-version"));
+    let error = connection
+        .head_object("s3://bucket/private/marker")
+        .await
+        .unwrap_err();
+    let response = error.binding_response().unwrap().unwrap();
+    let fields = response.as_object().unwrap();
+    assert_eq!(fields["SdkError"].as_string(), Some("ServiceError"));
+    assert!(!fields["Error"].as_object().unwrap().contains_key("Code"));
+    let metadata = fields["ResponseMetadata"].as_object().unwrap();
+    assert_eq!(metadata["HTTPStatusCode"], 403_i32.into());
+    assert_eq!(metadata["RequestId"].as_string(), Some("synthetic"));
+    let paths: Vec<_> = http
+        .actual_requests()
+        .map(|req| {
+            assert_eq!(req.method(), "HEAD");
+            req.uri().parse::<http::Uri>().unwrap().path().to_owned()
+        })
+        .collect();
+    assert_eq!(paths, ["/allowed/marker", "/private/marker"]);
+}
+
+#[tokio::test]
 async fn catalog_failure_retains_code_and_modeled_guidance() {
     let http = json_replay(&[(
         400,
