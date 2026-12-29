@@ -173,10 +173,14 @@ validate_live_connection <- function(connection, context) {
   invisible(NULL)
 }
 
-local_live_context <- function(env = rlang::caller_env()) {
+local_live_settings <- function(env = rlang::caller_env()) {
   context <- live_settings()
   deployment <- context$deployment
   seat <- context$seat
+  profile <- single_string(
+    Sys.getenv("CKDATA_TEST_PROFILE"),
+    "CKDATA_TEST_PROFILE"
+  )
   withr::local_options(
     list(
       ckdata.workgroup = seat$workgroup,
@@ -188,7 +192,13 @@ local_live_context <- function(env = rlang::caller_env()) {
   )
   withr::local_envvar(
     c(
-      CKDATA_PROFILE = "",
+      CKDATA_PROFILE = profile,
+      CKDATA_SSO_START_URL = NA_character_,
+      CKDATA_SSO_REGION = NA_character_,
+      CKDATA_SSO_ACCOUNT_ID = NA_character_,
+      CKDATA_SSO_ROLE_NAME = NA_character_,
+      CKDATA_SSO_SESSION = NA_character_,
+      CKDATA_SSO_REGISTRATION_SCOPES = NA_character_,
       CKDATA_REGION = deployment$region,
       CKDATA_WORKGROUP = seat$workgroup,
       CKDATA_SCHEMA = deployment$database,
@@ -204,12 +214,17 @@ local_live_context <- function(env = rlang::caller_env()) {
     .env = lake_state,
     .frame = env
   )
+  context$profile <- profile
+  context
+}
+
+local_live_context <- function(env = rlang::caller_env()) {
+  context <- local_live_settings(env)
+  deployment <- context$deployment
+  seat <- context$seat
   con <- DBI::dbConnect(
     ckdata::ckdata(),
-    profile = single_string(
-      Sys.getenv("CKDATA_TEST_PROFILE"),
-      "CKDATA_TEST_PROFILE"
-    ),
+    profile = context$profile,
     workgroup = seat$workgroup,
     schema = deployment$database,
     region = deployment$region,
