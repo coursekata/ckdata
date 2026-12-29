@@ -3,6 +3,7 @@ use aws_config::BehaviorVersion;
 use aws_config::retry::RetryConfig;
 use aws_credential_types::Credentials;
 use aws_credential_types::provider::SharedCredentialsProvider;
+use aws_sdk_athena::types::QueryExecution as AthenaQueryExecution;
 use aws_sdk_athena::types::{
     EncryptionConfiguration, QueryExecutionStatistics, WorkGroupConfiguration,
 };
@@ -58,6 +59,7 @@ fn replay(responses: Vec<(u16, Value)>) -> StaticReplayClient {
                     http::Response::builder()
                         .status(status)
                         .header("content-type", "application/x-amz-json-1.1")
+                        .header("x-amzn-requestid", "synthetic-id")
                         .body(SdkBody::from(body.to_string()))
                         .unwrap(),
                 )
@@ -320,10 +322,9 @@ fn destination_allows_an_absent_or_empty_manifest_but_requires_actual_result_out
             .result_configuration(configuration.clone())
             .set_statistics(statistics)
             .build();
-        let completed = destination.complete(QUERY_ID, &execution).unwrap();
-        assert_eq!(completed.query_id, QUERY_ID);
-        assert_eq!(completed.manifest_location, None);
-        assert_eq!(completed.data_prefix, format!("{OUTPUT}ckdata/token/"));
+        let (manifest, _) = destination.validate(&execution).unwrap();
+        assert_eq!(manifest, None);
+        assert_eq!(destination.data_prefix, format!("{OUTPUT}ckdata/token/"));
     }
     let mut missing_output = configuration.clone();
     missing_output.output_location = None;
@@ -334,7 +335,7 @@ fn destination_allows_an_absent_or_empty_manifest_but_requires_actual_result_out
             .set_result_configuration(actual)
             .build();
         assert!(matches!(
-            destination.complete(QUERY_ID, &execution),
+            destination.validate(&execution),
             Err(QueryInterruption::InvalidResponse(
                 "query result configuration"
             ))
@@ -372,7 +373,7 @@ fn destination_uses_the_same_output_boundary_for_manifest_and_result_locations()
                     .build(),
             )
             .build();
-        let result = destination.complete(QUERY_ID, &execution);
+        let result = destination.validate(&execution);
         assert_eq!(result.is_ok(), valid, "manifest {location:?}");
         if !valid {
             assert!(matches!(
@@ -385,7 +386,7 @@ fn destination_uses_the_same_output_boundary_for_manifest_and_result_locations()
         let execution = AthenaQueryExecution::builder()
             .result_configuration(actual)
             .build();
-        let result = destination.complete(QUERY_ID, &execution);
+        let result = destination.validate(&execution);
         assert_eq!(result.is_ok(), valid, "result {location:?}");
         if !valid {
             assert!(matches!(
@@ -427,7 +428,7 @@ fn destination_requires_matching_encryption_and_bucket_owner() {
             .result_configuration(actual)
             .build();
         assert!(matches!(
-            destination.complete(QUERY_ID, &execution),
+            destination.validate(&execution),
             Err(QueryInterruption::InvalidResponse(
                 "query result configuration"
             ))
@@ -468,7 +469,8 @@ async fn invalid_sql_options_and_pre_cancelled_queries_make_no_requests() {
         Err(Error::QueryInterrupted {
             query_id: None,
             reason: QueryInterruption::Cancelled,
-            cancellation: CancellationStatus::NotSubmitted
+            cancellation: CancellationStatus::NotSubmitted,
+            ..
         })
     ));
 }
@@ -521,12 +523,15 @@ async fn unload_forwards_client_output_only_when_the_workgroup_allows_it() {
 
 #[tokio::test(start_paused = true)]
 async fn unload_uses_workgroup_settings_unique_output_and_tracks_state_regressions() {
+    let mut completed = execution("SUCCEEDED");
+    completed["QueryExecution"]["Query"] = json!("synthetic private SQL");
+    completed["QueryExecution"]["ExecutionParameters"] = json!(["synthetic private value"]);
     let http = replay(vec![
         (200, workgroup()),
         (200, json!({"QueryExecutionId": QUERY_ID})),
         (200, execution("RUNNING")),
         (200, execution("QUEUED")),
-        (200, execution("SUCCEEDED")),
+        (200, completed),
     ]);
     let result = connection(http.clone())
         .await
@@ -538,6 +543,11 @@ async fn unload_uses_workgroup_settings_unique_output_and_tracks_state_regressio
         .await
         .unwrap();
     assert_eq!(result.query_id, QUERY_ID);
+    assert_eq!(
+        result.response.query_execution().unwrap().query(),
+        Some("synthetic private SQL")
+    );
+    assert!(!format!("{result:?}").contains("synthetic private"));
     assert_eq!(
         result.manifest_location,
         Some(format!("{OUTPUT}{QUERY_ID}-manifest.csv"))
@@ -575,12 +585,15 @@ async fn unload_uses_workgroup_settings_unique_output_and_tracks_state_regressio
     );
 }
 
-#[tokio::test]
-async fn athena_failure_retains_reason_and_query_id_without_an_unnecessary_stop() {
+async fn failed_query(status: Value) -> Error {
+    let mut response = execution("FAILED");
+    response["QueryExecution"]["Query"] = json!("synthetic private SQL");
+    response["QueryExecution"]["ExecutionParameters"] = json!(["synthetic private value"]);
+    response["QueryExecution"]["Status"] = status;
     let http = replay(vec![
         (200, workgroup()),
         (200, json!({"QueryExecutionId": QUERY_ID})),
-        (200, execution("FAILED")),
+        (200, response),
     ]);
     let error = connection(http.clone())
         .await
@@ -591,10 +604,56 @@ async fn athena_failure_retains_reason_and_query_id_without_an_unnecessary_stop(
         )
         .await
         .unwrap_err();
-    assert!(
-        matches!(error, Error::QueryFailed { query_id, reason } if query_id == QUERY_ID && reason == "synthetic failure reason")
-    );
     assert_eq!(requests(&http).len(), 3);
+    error
+}
+
+#[tokio::test]
+async fn athena_failure_preserves_classification_independently_of_the_reason() {
+    for (retryable, supplied_reason) in [(false, "first detail"), (true, "different detail")] {
+        let error = failed_query(json!({
+            "State": "FAILED",
+            "StateChangeReason": supplied_reason,
+            "AthenaError": {"ErrorCategory": 2, "ErrorType": 1500, "ErrorMessage":"separate detail", "Retryable": retryable}
+        }))
+        .await;
+        let (id, response) = error.query_failure().unwrap();
+        assert_eq!(
+            response.query_execution().unwrap().execution_parameters(),
+            ["synthetic private value"]
+        );
+        assert!(!format!("{error:?}").contains("synthetic private"));
+        let status = response.query_execution().unwrap().status().unwrap();
+        let data = crate::response::athena_output(response).unwrap();
+        assert_eq!(
+            data.as_object().unwrap()["ResponseMetadata"]
+                .as_object()
+                .unwrap()["RequestId"]
+                .as_string(),
+            Some("synthetic-id")
+        );
+        assert_eq!(id, QUERY_ID);
+        let details = status.athena_error().unwrap();
+        assert_eq!(details.error_category, Some(2));
+        assert_eq!(details.error_type, Some(1500));
+        assert_eq!(details.retryable(), retryable);
+        assert_eq!(details.error_message(), Some("separate detail"));
+        assert_eq!(status.state_change_reason(), Some(supplied_reason));
+        assert_eq!(error.cancellation_status(), None);
+    }
+}
+
+#[tokio::test]
+async fn failure_without_classification_leaves_missing_fields_unknown() {
+    let error = failed_query(json!({
+        "State": "FAILED",
+        "StateChangeReason": "AccessDenied"
+    }))
+    .await;
+    let (id, response) = error.query_failure().unwrap();
+    let status = response.query_execution().unwrap().status().unwrap();
+    assert_eq!(id, QUERY_ID);
+    assert!(status.athena_error().is_none());
 }
 
 #[tokio::test]
@@ -613,8 +672,13 @@ async fn remote_cancelled_is_terminal_and_does_not_issue_another_stop() {
         )
         .await
         .unwrap_err();
+    let detail = error.binding_response().unwrap().unwrap();
+    let execution = detail.as_object().unwrap()["QueryExecution"]
+        .as_object()
+        .unwrap();
+    assert_eq!(execution["QueryExecutionId"].as_string(), Some(QUERY_ID));
     assert!(
-        matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::Cancelled, cancellation: CancellationStatus::Requested } if id == QUERY_ID)
+        matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::Cancelled, cancellation: CancellationStatus::Requested, .. } if id == QUERY_ID)
     );
     assert_eq!(requests(&http).len(), 3);
 }
@@ -647,7 +711,7 @@ async fn deadline_stops_the_submitted_query_and_preserves_timeout_if_stop_fails(
             CancellationStatus::Unconfirmed
         };
         assert!(
-            matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::TimedOut, cancellation } if id == QUERY_ID && cancellation == expected)
+            matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::TimedOut, cancellation, .. } if id == QUERY_ID && cancellation == expected)
         );
         assert_eq!(
             requests(&http).last().unwrap(),
@@ -700,7 +764,7 @@ async fn cancellation_during_submission_waits_for_query_id_then_stops() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::Cancelled, cancellation: CancellationStatus::Requested } if id == QUERY_ID)
+        matches!(error, Error::QueryInterrupted { query_id: Some(id), reason: QueryInterruption::Cancelled, cancellation: CancellationStatus::Requested, .. } if id == QUERY_ID)
     );
     assert_eq!(
         *observed.lock().unwrap(),
@@ -837,7 +901,8 @@ async fn assert_submission_timing(
             Err(Error::QueryInterrupted {
                 query_id: None,
                 reason: QueryInterruption::Cancelled,
-                cancellation: CancellationStatus::NotSubmitted
+                cancellation: CancellationStatus::NotSubmitted,
+                ..
             })
         ));
     }
@@ -848,7 +913,7 @@ async fn assert_submission_timing(
 #[tokio::test]
 async fn submission_errors_retain_token_and_modeled_guidance_without_signature_details() {
     for response in [
-        json!({"__type": "InvalidRequestException", "Message": "check the configured output location"}),
+        json!({"__type": "InvalidRequestException", "Message": "check the configured output location", "AthenaErrorCode":"synthetic-extra"}),
         json!({"__type": "SignatureDoesNotMatch", "Message": "synthetic signed authentication detail"}),
         json!({}),
     ] {
@@ -864,8 +929,8 @@ async fn submission_errors_retain_token_and_modeled_guidance_without_signature_d
             None
         };
         let http = replay(vec![(200, workgroup()), (status, response)]);
-        let error = connection(http.clone())
-            .await
+        let conn = connection(http.clone()).await;
+        let error = conn
             .execute_unload(
                 "SELECT 1",
                 &QueryOptions::default(),
@@ -873,12 +938,56 @@ async fn submission_errors_retain_token_and_modeled_guidance_without_signature_d
             )
             .await
             .unwrap_err();
+        if let Some(code) = &expected_code {
+            let reply = error.request_failure().unwrap();
+            let data = error.binding_response().unwrap().unwrap();
+            let fields = data.as_object().unwrap();
+            let detail = fields["Error"].as_object().unwrap();
+            assert_eq!(detail["Code"].as_string(), Some(code.as_str()));
+            assert_eq!(
+                detail.get("Message").and_then(|v| v.as_string()),
+                expected_message
+            );
+            if code == "SignatureDoesNotMatch" {
+                let sdk = reply.data().unwrap();
+                assert!(
+                    sdk.as_object().unwrap()["Error"]
+                        .as_object()
+                        .unwrap()
+                        .contains_key("Message")
+                );
+            }
+            if code == "InvalidRequestException" {
+                assert_eq!(
+                    detail["AthenaErrorCode"].as_string(),
+                    Some("synthetic-extra")
+                );
+            }
+            assert_eq!(
+                fields["ResponseMetadata"].as_object().unwrap()["RequestId"].as_string(),
+                Some("synthetic-id")
+            );
+            assert!(!format!("{data:?}").contains("synthetic signed authentication detail"));
+        } else {
+            let data = error
+                .binding_response()
+                .unwrap()
+                .expect("missing submission response");
+            assert_eq!(
+                data.as_object().unwrap()["ResponseMetadata"]
+                    .as_object()
+                    .unwrap()["RequestId"]
+                    .as_string(),
+                Some("synthetic-id")
+            );
+        }
         assert!(!format!("{error:?} {error}").contains("synthetic signed authentication detail"));
         let Error::QuerySubmission {
             code,
             message,
             request_token,
             outcome_unknown,
+            ..
         } = &error
         else {
             panic!("expected a submission failure, got {error:?}");
@@ -921,6 +1030,7 @@ async fn submission_transport_failure_retains_token_and_marks_the_outcome_unknow
         message,
         request_token,
         outcome_unknown,
+        ..
     } = &error
     else {
         panic!("expected a submission failure, got {error:?}");
@@ -983,6 +1093,8 @@ async fn polling_failure_unknown_state_and_misdirected_manifest_request_a_stop()
     let mut bad_manifest = execution("SUCCEEDED");
     bad_manifest["QueryExecution"]["Statistics"]["DataManifestLocation"] =
         json!("s3://other-synthetic/elsewhere/manifest.csv");
+    let mut other = execution("FAILED");
+    other["QueryExecution"]["QueryExecutionId"] = json!("another-query");
     for (status, response) in [
         (
             403,
@@ -990,15 +1102,19 @@ async fn polling_failure_unknown_state_and_misdirected_manifest_request_a_stop()
         ),
         (200, execution("UNKNOWN_FUTURE_STATE")),
         (200, bad_manifest),
+        (200, other),
     ] {
+        let execution = &response["QueryExecution"];
+        let trusted = execution["QueryExecutionId"] == QUERY_ID;
+        let state = execution["Status"]["State"].clone();
         let http = replay(vec![
             (200, workgroup()),
             (200, json!({"QueryExecutionId": QUERY_ID})),
             (status, response),
             (200, json!({})),
         ]);
-        let error = connection(http.clone())
-            .await
+        let conn = connection(http.clone()).await;
+        let error = conn
             .execute_unload(
                 "SELECT 1",
                 &QueryOptions::default(),
@@ -1007,10 +1123,32 @@ async fn polling_failure_unknown_state_and_misdirected_manifest_request_a_stop()
             .await
             .unwrap_err();
         if status == 403 {
+            let data = error.binding_response().unwrap().unwrap();
+            assert_eq!(
+                data.as_object().unwrap()["Error"].as_object().unwrap()["Code"].as_string(),
+                Some("AccessDeniedException")
+            );
             assert!(
                 matches!(&error, Error::QueryInterrupted { reason: QueryInterruption::RequestFailed { code, message, .. }, .. } if code == "AccessDeniedException" && message.as_deref() == Some("check the workgroup permission"))
             );
             assert!(error.to_string().contains("check the workgroup permission"));
+        } else if trusted {
+            let data = error
+                .binding_response()
+                .unwrap()
+                .expect("missing rejected execution");
+            let fields = data.as_object().unwrap();
+            assert_eq!(
+                fields["ResponseMetadata"].as_object().unwrap()["RequestId"].as_string(),
+                Some("synthetic-id")
+            );
+            let status = &fields["QueryExecution"].as_object().unwrap()["Status"];
+            assert_eq!(
+                status.as_object().unwrap()["State"].as_string(),
+                state.as_str()
+            );
+        } else {
+            assert!(error.binding_response().unwrap().is_none());
         }
         assert!(
             matches!(error, Error::QueryInterrupted { query_id: Some(id), cancellation: CancellationStatus::Requested, .. } if id == QUERY_ID)

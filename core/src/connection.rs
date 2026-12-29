@@ -1,3 +1,4 @@
+use crate::response::RequestFailure;
 use aws_config::BehaviorVersion;
 use aws_credential_types::provider::{ProvideCredentials, SharedCredentialsProvider};
 use aws_sdk_sts::error::ProvideErrorMetadata;
@@ -105,7 +106,7 @@ impl Connection {
         }
         let credentials = config
             .credentials_provider()
-            .ok_or(Error::CredentialsUnavailable)?
+            .ok_or(Error::CredentialsUnavailable { response: None })?
             .provide_credentials()
             .await
             .map_err(|error| crate::auth::credential_error(error, login.clone()))?;
@@ -149,6 +150,7 @@ impl Connection {
                     .unwrap_or("request failed")
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
+                response: RequestFailure::new(error),
             })?;
         identity
             .account()

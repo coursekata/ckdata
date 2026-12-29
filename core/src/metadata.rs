@@ -1,3 +1,4 @@
+use crate::response::RequestFailure;
 use aws_sdk_athena::error::ProvideErrorMetadata;
 
 use crate::{Connection, Error};
@@ -48,6 +49,7 @@ impl Connection {
                     .unwrap_or("request failed")
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
+                response: RequestFailure::new(error),
             })?;
         Ok(response)
     }
@@ -71,6 +73,7 @@ impl Connection {
                     .unwrap_or("request failed")
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
+                response: RequestFailure::new(error),
             })?;
         Ok(response)
     }
@@ -106,6 +109,7 @@ impl Connection {
                     .unwrap_or("request failed")
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
+                response: RequestFailure::new(error),
             })?;
         Ok(response)
     }

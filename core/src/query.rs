@@ -1,12 +1,14 @@
 use std::future::Future;
 use std::time::Duration;
 
+use crate::response::RequestFailure;
 use aws_sdk_athena::Client;
 use aws_sdk_athena::config::timeout::TimeoutConfig;
 use aws_sdk_athena::error::ProvideErrorMetadata;
+use aws_sdk_athena::operation::get_query_execution::GetQueryExecutionOutput;
 use aws_sdk_athena::types::{
-    EncryptionOption, QueryExecution as AthenaQueryExecution, QueryExecutionContext,
-    QueryExecutionState, ResultConfiguration, WorkGroup, WorkGroupState,
+    EncryptionOption, QueryExecutionContext, QueryExecutionState, ResultConfiguration, WorkGroup,
+    WorkGroupState,
 };
 use tokio::time::{Instant, sleep, sleep_until, timeout};
 use uuid::Uuid;
@@ -65,6 +67,7 @@ pub enum QueryInterruption {
         operation: &'static str,
         code: String,
         message: Option<String>,
+        response: RequestFailure,
     },
     #[error("AWS returned an invalid {0}")]
     InvalidResponse(&'static str),
@@ -84,12 +87,21 @@ pub enum CancellationStatus {
 
 /// A completed UNLOAD, before downloading or decoding any result rows.
 /// This low-level operation does not promise global row ordering across files.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct QueryExecution {
+    pub response: Box<GetQueryExecutionOutput>,
     pub query_id: String,
     pub manifest_location: Option<String>,
     pub data_prefix: String,
     pub result_configuration: ResultConfiguration,
+}
+
+impl std::fmt::Debug for QueryExecution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QueryExecution")
+            .field("query_id", &self.query_id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Connection {
@@ -155,6 +167,7 @@ impl Connection {
                             .unwrap_or("request failed")
                             .to_owned(),
                         message: crate::error::service_message(error.as_service_error()),
+                        response: RequestFailure::new(error),
                     })
             })
             .await
@@ -185,15 +198,17 @@ impl Connection {
             .await;
         match result {
             Ok(result) => Ok(result),
-            Err(PollError::Failed(reason)) => Err(Error::QueryFailed { query_id, reason }),
-            Err(PollError::Cancelled) => Err(Error::QueryInterrupted {
+            Err(PollError::Failed(response)) => Err(Error::QueryFailed { query_id, response }),
+            Err(PollError::Cancelled(response)) => Err(Error::QueryInterrupted {
+                response: Some(response),
                 query_id: Some(query_id),
                 reason: QueryInterruption::Cancelled,
                 cancellation: CancellationStatus::Requested,
             }),
-            Err(PollError::Interrupted(reason)) => {
+            Err(PollError::Interrupted { reason, response }) => {
                 let cancellation = self.stop_query(&client, &query_id).await;
                 Err(Error::QueryInterrupted {
+                    response,
                     query_id: Some(query_id),
                     reason,
                     cancellation,
@@ -246,6 +261,7 @@ impl Connection {
                             })
                             .to_owned(),
                         message: crate::error::service_message(error.as_service_error()),
+                        response: Some(RequestFailure::new(error)),
                         request_token: request_token.to_owned(),
                     })
                 },
@@ -253,16 +269,16 @@ impl Connection {
                 request_token,
             )
             .await?;
-        started
-            .query_execution_id()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| Error::QuerySubmission {
-                outcome_unknown: true,
-                code: "missing query ID; submission outcome unknown".to_owned(),
-                message: None,
-                request_token: request_token.to_owned(),
-            })
-            .map(str::to_owned)
+        if let Some(id) = started.query_execution_id().filter(|id| !id.is_empty()) {
+            return Ok(id.to_owned());
+        }
+        Err(Error::QuerySubmission {
+            outcome_unknown: true,
+            response: Some(RequestFailure::new(started)),
+            code: "missing query ID; submission outcome unknown".to_owned(),
+            message: None,
+            request_token: request_token.to_owned(),
+        })
     }
 
     async fn poll_query(
@@ -289,6 +305,7 @@ impl Connection {
                                 .unwrap_or("request failed")
                                 .to_owned(),
                             message: crate::error::service_message(error.as_service_error()),
+                            response: RequestFailure::new(error),
                         })
                 })
                 .await?;
@@ -300,26 +317,39 @@ impl Connection {
             {
                 return Err(QueryInterruption::InvalidResponse("query identity").into());
             }
-            let status = execution
-                .status()
-                .ok_or(QueryInterruption::InvalidResponse("query status"))?;
-            match status.state() {
+            match execution.status().and_then(|status| status.state()) {
                 Some(QueryExecutionState::Succeeded) => {
-                    return destination
-                        .complete(query_id, execution)
-                        .map_err(PollError::from);
+                    let (manifest_location, result_configuration) =
+                        match destination.validate(execution) {
+                            Ok(locations) => locations,
+                            Err(reason) => return Err(PollError::rejected(reason, response)),
+                        };
+                    return Ok(QueryExecution {
+                        query_id: query_id.to_owned(),
+                        manifest_location,
+                        data_prefix: destination.data_prefix.clone(),
+                        result_configuration,
+                        response: Box::new(response),
+                    });
                 }
                 Some(QueryExecutionState::Failed) => {
-                    return Err(PollError::Failed(
-                        status
-                            .state_change_reason()
-                            .unwrap_or("Athena reported failure without a reason")
-                            .to_owned(),
+                    return Err(PollError::Failed(Box::new(response)));
+                }
+                Some(QueryExecutionState::Cancelled) => {
+                    return Err(PollError::Cancelled(Box::new(response)));
+                }
+                Some(QueryExecutionState::Queued | QueryExecutionState::Running) => {}
+                _ => {
+                    let field = if execution.status().is_none() {
+                        "query status"
+                    } else {
+                        "query state"
+                    };
+                    return Err(PollError::rejected(
+                        QueryInterruption::InvalidResponse(field),
+                        response,
                     ));
                 }
-                Some(QueryExecutionState::Cancelled) => return Err(PollError::Cancelled),
-                Some(QueryExecutionState::Queued | QueryExecutionState::Running) => {}
-                _ => return Err(QueryInterruption::InvalidResponse("query state").into()),
             }
             guard
                 .run(async {
@@ -405,11 +435,10 @@ impl QueryDestination {
         })
     }
 
-    fn complete(
+    fn validate(
         &self,
-        query_id: &str,
-        execution: &AthenaQueryExecution,
-    ) -> Result<QueryExecution, QueryInterruption> {
+        execution: &aws_sdk_athena::types::QueryExecution,
+    ) -> Result<(Option<String>, ResultConfiguration), QueryInterruption> {
         let manifest_location = execution
             .statistics()
             .and_then(|stats| stats.data_manifest_location())
@@ -434,12 +463,7 @@ impl QueryDestination {
             .ok_or(QueryInterruption::InvalidResponse(
                 "query result configuration",
             ))?;
-        Ok(QueryExecution {
-            query_id: query_id.to_owned(),
-            manifest_location,
-            data_prefix: self.data_prefix.clone(),
-            result_configuration: configuration.clone(),
-        })
+        Ok((manifest_location, configuration.clone()))
     }
 
     fn contains_output(&self, location: &str) -> bool {
@@ -485,6 +509,7 @@ impl RequestGuard<'_> {
 
 fn before_submission(reason: QueryInterruption) -> Error {
     Error::QueryInterrupted {
+        response: None,
         query_id: None,
         reason,
         cancellation: CancellationStatus::NotSubmitted,
@@ -492,13 +517,29 @@ fn before_submission(reason: QueryInterruption) -> Error {
 }
 
 enum PollError {
-    Interrupted(QueryInterruption),
-    Failed(String),
-    Cancelled,
+    Interrupted {
+        reason: QueryInterruption,
+        response: Option<Box<GetQueryExecutionOutput>>,
+    },
+    Failed(Box<GetQueryExecutionOutput>),
+    Cancelled(Box<GetQueryExecutionOutput>),
 }
+
+impl PollError {
+    fn rejected(reason: QueryInterruption, response: GetQueryExecutionOutput) -> Self {
+        Self::Interrupted {
+            reason,
+            response: Some(Box::new(response)),
+        }
+    }
+}
+
 impl From<QueryInterruption> for PollError {
     fn from(reason: QueryInterruption) -> Self {
-        Self::Interrupted(reason)
+        Self::Interrupted {
+            reason,
+            response: None,
+        }
     }
 }
 

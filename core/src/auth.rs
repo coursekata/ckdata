@@ -79,7 +79,10 @@ pub(crate) fn credential_error(error: CredentialsError, target: Option<SsoLoginT
     if is_sso_failure(&error)
         && let Some(target) = target
     {
-        return Error::SsoLoginRequired { target };
+        return Error::SsoLoginRequired {
+            target,
+            response: Some(crate::response::RequestFailure::new(error)),
+        };
     }
     use aws_sdk_sts::{error::ProvideErrorMetadata, operation::assume_role::AssumeRoleError};
     let mut source: Option<&(dyn StdError + 'static)> = Some(&error);
@@ -92,11 +95,14 @@ pub(crate) fn credential_error(error: CredentialsError, target: Option<SsoLoginT
                     .unwrap_or("request failed")
                     .to_owned(),
                 message: crate::error::service_message(sdk.as_service_error()),
+                response: crate::response::RequestFailure::new(error),
             };
         }
         source = cause.source();
     }
-    Error::CredentialsUnavailable
+    Error::CredentialsUnavailable {
+        response: Some(crate::response::RequestFailure::new(error)),
+    }
 }
 
 fn is_sso_failure(error: &CredentialsError) -> bool {

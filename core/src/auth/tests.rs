@@ -106,7 +106,7 @@ async fn sdk_wrapped_cache_filesystem_errors_do_not_request_login() {
         .unwrap_err();
     assert!(matches!(
         credential_error(error, Some(target())),
-        Error::CredentialsUnavailable
+        Error::CredentialsUnavailable { .. }
     ));
 }
 
@@ -173,7 +173,7 @@ async fn missing_sdk_sso_cache_is_a_typed_login_error_without_http() {
         .await
         .unwrap_err();
     let error = credential_error(error, Some(target()));
-    assert!(matches!(error, Error::SsoLoginRequired { target: actual } if actual == target()));
+    assert!(matches!(error, Error::SsoLoginRequired { target: actual, .. } if actual == target()));
 }
 
 #[tokio::test]
@@ -197,7 +197,7 @@ async fn expired_sdk_sso_cache_requests_login_through_multiple_role_hops() {
         .unwrap_err();
     assert!(matches!(
         credential_error(error, profile_login_target(&profiles(&config, "outer").await)),
-        Error::SsoLoginRequired { target: actual } if actual == target()
+        Error::SsoLoginRequired { target: actual, .. } if actual == target()
     ));
 }
 
@@ -217,14 +217,14 @@ fn token_failures_require_sso_but_transport_and_configuration_errors_do_not() {
             CredentialsError::provider_error(std::io::Error::new(kind, "synthetic failure"));
         assert!(matches!(
             credential_error(error, Some(target())),
-            Error::CredentialsUnavailable
+            Error::CredentialsUnavailable { .. }
         ));
     }
     let no_profile =
         CredentialsError::provider_error(std::io::Error::from(std::io::ErrorKind::NotFound));
     assert!(matches!(
         credential_error(no_profile, None),
-        Error::CredentialsUnavailable
+        Error::CredentialsUnavailable { .. }
     ));
     for token in [
         TokenError::invalid_configuration("synthetic invalid configuration"),
@@ -235,7 +235,7 @@ fn token_failures_require_sso_but_transport_and_configuration_errors_do_not() {
     ] {
         assert!(matches!(
             credential_error(CredentialsError::provider_error(token), Some(target())),
-            Error::CredentialsUnavailable
+            Error::CredentialsUnavailable { .. }
         ));
     }
 }

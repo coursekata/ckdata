@@ -50,7 +50,7 @@ async fn profile_environment_selects_the_profile_without_an_explicit_override() 
 #[tokio::test]
 async fn missing_credentials_and_invalid_settings_fail_without_network_or_real_files() {
     let error = with_loader(options(), loader(&[])).await.unwrap_err();
-    assert!(matches!(error, Error::CredentialsUnavailable));
+    assert!(matches!(error, Error::CredentialsUnavailable { .. }));
     for opts in [
         ConnectionOptions::new("", "schema"),
         ConnectionOptions::new("workgroup", ""),
@@ -232,17 +232,27 @@ async fn denied_or_already_expired_role_response_never_becomes_a_connection() {
 #[tokio::test]
 async fn role_signature_failure_does_not_expose_signed_authentication_details() {
     let http = replay(403, r#"<ErrorResponse><Error><Type>Sender</Type><Code>SignatureDoesNotMatch</Code><Message>synthetic signed authentication detail</Message></Error><RequestId>synthetic</RequestId></ErrorResponse>"#.into());
-    let error = Connection::from_config(
+    let result = Connection::from_config(
         ConnectionOptions {
             role_arn: Some(ROLE.into()),
             ..options()
         },
         config(http),
     )
-    .await
-    .unwrap_err();
+    .await;
+    let error = result.unwrap_err();
+    let reply = error.request_failure().unwrap();
     assert!(
-        matches!(&error, Error::AssumeRole { code, message: None } if code == "SignatureDoesNotMatch")
+        reply
+            .sdk::<aws_credential_types::provider::error::CredentialsError>()
+            .is_some()
+    );
+    let data = reply.binding_data().unwrap();
+    let detail = data.as_object().unwrap()["Error"].as_object().unwrap();
+    assert!(detail.contains_key("Code"));
+    assert!(!detail.contains_key("Message"));
+    assert!(
+        matches!(&error, Error::AssumeRole { code, message: None, .. } if code == "SignatureDoesNotMatch")
     );
     assert!(!format!("{error:?} {error}").contains("synthetic signed authentication detail"));
 }

@@ -133,13 +133,13 @@ fn native_error(py: Python<'_>, error: ckdata::Error, login: &SsoLogin) -> PyRes
     let failure = CkDataError::new_err(error.to_string());
     let value = failure.value(py);
     let target = match &error {
-        ckdata::Error::SsoLoginRequired { target } => Some(target.clone()),
+        ckdata::Error::SsoLoginRequired { target, .. } => Some(target.clone()),
         _ => login.required(),
     };
     value.setattr("login_disabled", target.is_some() && !login.allowed())?;
     value.setattr(
         "credentials_unavailable",
-        matches!(error, ckdata::Error::CredentialsUnavailable),
+        matches!(error, ckdata::Error::CredentialsUnavailable { .. }),
     )?;
     value.setattr("remote_may_be_running", error.remote_query_may_be_running())?;
     value.setattr(

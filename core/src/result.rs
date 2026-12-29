@@ -27,6 +27,7 @@ pub enum ResultError {
 /// Empty results retain their Parquet schema. This collection imposes no row
 /// or byte limit.
 pub struct QueryResult {
+    pub response: Box<aws_sdk_athena::operation::get_query_execution::GetQueryExecutionOutput>,
     query_id: String,
     schema: SchemaRef,
     batches: Vec<RecordBatch>,
@@ -155,6 +156,7 @@ impl Connection {
             )
         })?;
         Ok(QueryResult {
+            response: execution.response,
             query_id: execution.query_id,
             schema,
             batches,
@@ -176,11 +178,12 @@ impl Connection {
             cancellation,
             deadline: Instant::now() + options.timeout,
         };
-        let (query_id, schema) = self
+        let (execution, schema) = self
             .recover_empty_schema(crate::query::query_text(sql)?, options, &guard)
             .await?;
         Ok(QueryResult {
-            query_id,
+            query_id: execution.query_id,
+            response: execution.response,
             schema,
             batches: Vec::new(),
         })
@@ -191,7 +194,7 @@ impl Connection {
         sql: &str,
         options: &QueryOptions,
         guard: &RequestGuard<'_>,
-    ) -> Result<(String, SchemaRef), Error> {
+    ) -> Result<(crate::QueryExecution, SchemaRef), Error> {
         // LIMIT belongs outside the complete original query. The singleton
         // join supplies typed NULLs even when Athena otherwise writes no files.
         // Only this Parquet schema is used; no recovery rows are decoded.
@@ -236,14 +239,13 @@ impl Connection {
                 schema = Some(recovered);
             }
         }
-        schema
-            .map(|schema| (execution.query_id.clone(), schema))
-            .ok_or_else(|| {
-                result_error(
-                    &execution.query_id,
-                    ResultError::InvalidSchema("empty-result recovery produced no Parquet schema"),
-                )
-            })
+        let schema = schema.ok_or_else(|| {
+            result_error(
+                &execution.query_id,
+                ResultError::InvalidSchema("empty-result recovery produced no Parquet schema"),
+            )
+        })?;
+        Ok((execution, schema))
     }
 }
 
