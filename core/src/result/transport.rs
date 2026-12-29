@@ -155,21 +155,53 @@ pub(super) async fn download(
     object(connection, location, &execution.result_configuration, guard).await
 }
 
+fn s3_client(connection: &Connection, timeout: Duration) -> aws_sdk_s3::Client {
+    aws_sdk_s3::Client::from_conf(
+        aws_sdk_s3::config::Builder::from(connection.aws_config())
+            .timeout_config(TimeoutConfig::builder().operation_timeout(timeout).build())
+            .build(),
+    )
+}
+
+impl Connection {
+    /// Request S3 object metadata with the same credentials as query downloads.
+    ///
+    /// Use `s3://bucket/key` with literal spaces. The key must be nonempty and
+    /// cannot contain `%`, `?`, `#`, backslashes, control characters or path
+    /// segments equal to `.` or `..`.
+    pub async fn head_object(
+        &self,
+        uri: &str,
+    ) -> Result<aws_sdk_s3::operation::head_object::HeadObjectOutput, crate::Error> {
+        let location = S3Location::parse(uri)
+            .filter(|location| !location.key.is_empty())
+            .ok_or(crate::Error::InvalidSetting("expected an S3 object URI"))?;
+        s3_client(self, self.request_timeout(REQUEST_TIMEOUT))
+            .head_object()
+            .bucket(location.bucket)
+            .key(location.key)
+            .send()
+            .await
+            .map_err(|error| crate::Error::Service {
+                operation: "HeadObject",
+                code: error
+                    .as_service_error()
+                    .and_then(|service| service.code())
+                    .unwrap_or("request failed")
+                    .to_owned(),
+                message: crate::error::service_message(error.as_service_error()),
+                response: RequestFailure::new(error),
+            })
+    }
+}
+
 async fn object(
     connection: &Connection,
     location: &S3Location,
     configuration: &ResultConfiguration,
     guard: &RequestGuard<'_>,
 ) -> Result<Bytes, ResultError> {
-    let client = aws_sdk_s3::Client::from_conf(
-        aws_sdk_s3::config::Builder::from(connection.aws_config())
-            .timeout_config(
-                TimeoutConfig::builder()
-                    .operation_timeout(guard.request_timeout(REQUEST_TIMEOUT))
-                    .build(),
-            )
-            .build(),
-    );
+    let client = s3_client(connection, guard.request_timeout(REQUEST_TIMEOUT));
     let response = guard
         .run(async {
             client
