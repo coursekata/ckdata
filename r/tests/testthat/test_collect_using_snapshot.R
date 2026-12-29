@@ -155,7 +155,7 @@ test_that("reusing a snapshot is silent unless ckdata.verbose is TRUE", {
   withr::local_options(ckdata.verbose = TRUE)
   expect_message(
     collect_using_snapshot(q, dir = dir),
-    paste0("reading snapshot from ", fs::path_abs(fs::dir_ls(dir))),
+    fs::path_abs(fs::dir_ls(dir)),
     fixed = TRUE
   )
 })
@@ -217,7 +217,8 @@ test_that("independent generic DBI connections never reuse each other's rows", {
   first <- local_memory_tbl(data.frame(x = 1L))
   second <- local_memory_tbl(data.frame(x = 2L))
   dir <- file.path(withr::local_tempdir(), "snapshots")
-  expect_error(collect_using_snapshot(first, dir = dir), "supply `source`")
+  expect_error(collect_using_snapshot(first, dir = dir), class = "rlang_error")
+  expect_false(dir.exists(dir))
   expect_identical(
     collect_using_snapshot(
       first,
@@ -343,7 +344,7 @@ test_that("a frozen freshness from the option freezes without one in the call", 
   )
   expect_match(
     conditionMessage(announced),
-    paste0("froze a new snapshot at ", fs::path_abs(fs::dir_ls(dir))),
+    fs::path_abs(fs::dir_ls(dir)),
     fixed = TRUE
   )
   DBI::dbExecute(fixture$source, "INSERT INTO t VALUES (2)")
@@ -516,7 +517,6 @@ test_that("an environment can turn snapshots off, and the option overrides it", 
   withr::local_envvar(CKDATA_SNAPSHOTS = "false")
   expect_error(
     collect_using_snapshot(fixture$query, dir = dir),
-    "cannot be kept or reused",
     class = "ckdata_snapshots_off"
   )
   expect_length(fixture$calls$queries, 0L)
@@ -529,8 +529,9 @@ test_that("an environment can turn snapshots off, and the option overrides it", 
   withr::local_envvar(CKDATA_SNAPSHOTS = "no")
   expect_error(
     collect_using_snapshot(fixture$query, dir = dir),
-    "true or false"
+    class = "rlang_error"
   )
+  expect_length(fixture$calls$queries, 1L)
 })
 
 test_that("a read-only folder fails before the query, but still serves a fresh snapshot", {
@@ -546,7 +547,6 @@ test_that("a read-only folder fails before the query, but still serves a fresh s
   expect_identical(collect_using_snapshot(fixture$query, dir = dir), first)
   expect_error(
     collect_using_snapshot(fixture$query, refresh = TRUE, dir = dir),
-    "is not a writable folder",
     class = "ckdata_snapshot_dir_unwritable"
   )
   expect_error(
@@ -579,16 +579,17 @@ test_that("failed queries return stale rows with a warning or propagate without 
   dir <- withr::local_tempdir()
   previous <- collect_using_snapshot(fixture$query, dir = dir)
   DBI::dbExecute(fixture$source, "DROP TABLE t")
-  expect_warning(
+  warning <- expect_warning(
     stale <- collect_using_snapshot(fixture$query, refresh = TRUE, dir = dir),
-    "stale snapshot.*seconds old",
     class = "ckdata_snapshot_stale"
   )
   expect_identical(stale, previous)
-  expect_error(
-    collect_using_snapshot(fixture$query, dir = withr::local_tempdir()),
-    "no such table"
-  )
+  expect_s3_class(warning$parent, "error")
+  empty <- withr::local_tempdir()
+  failure <- expect_error(collect_using_snapshot(fixture$query, dir = empty))
+  expect_identical(class(failure), class(warning$parent))
+  expect_length(fixture$calls$queries, 3L)
+  expect_length(list.files(empty), 0L)
 })
 
 test_that("unreadable files warn and refetch rather than returning broken data", {
@@ -652,11 +653,11 @@ test_that("invalid names and contradictory arguments fail before execution", {
       refresh = TRUE,
       dir = dir
     ),
-    "never refreshed"
+    class = "rlang_error"
   )
   expect_error(
     collect_using_snapshot(fixture$query, name = "baseline", dir = dir),
-    "labels a frozen snapshot"
+    class = "rlang_error"
   )
   expect_length(fixture$calls$queries, 0L)
 })

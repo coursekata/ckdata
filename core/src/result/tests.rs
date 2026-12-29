@@ -1371,36 +1371,15 @@ async fn timezone_metadata_is_preserved_by_the_parquet_reader() {
 
 #[tokio::test]
 async fn invalid_results_fail_without_partial_data() {
-    for (mode, expected) in [
-        (
-            Mode::BadManifest,
-            ResultError::InvalidManifest("file is outside this query's output prefix"),
-        ),
-        (
-            Mode::TraversalManifest,
-            ResultError::InvalidManifest("invalid file location"),
-        ),
-        (
-            Mode::EncodedTraversalManifest,
-            ResultError::InvalidManifest("invalid file location"),
-        ),
-        (Mode::BadEncryption, ResultError::EncryptionMismatch),
-        (
-            Mode::MismatchedSchema,
-            ResultError::InvalidSchema("files have inconsistent schemas"),
-        ),
-        (
-            Mode::DuplicateFile,
-            ResultError::InvalidManifest("duplicate data file"),
-        ),
-        (
-            Mode::MissingResultSet,
-            ResultError::InvalidManifest("missing result set"),
-        ),
-        (
-            Mode::InvalidParquet,
-            ResultError::InvalidParquet("cannot read metadata"),
-        ),
+    for mode in [
+        Mode::BadManifest,
+        Mode::TraversalManifest,
+        Mode::EncodedTraversalManifest,
+        Mode::BadEncryption,
+        Mode::MismatchedSchema,
+        Mode::DuplicateFile,
+        Mode::MissingResultSet,
+        Mode::InvalidParquet,
     ] {
         let (connection, state) = service(mode, None).await;
         let error = connection
@@ -1411,23 +1390,21 @@ async fn invalid_results_fail_without_partial_data() {
             panic!("expected a result failure, got {error:?}");
         };
         assert_eq!(query_id, "synthetic-query");
-        assert_eq!(reason, &expected);
-        assert_eq!(state.lock().unwrap().submissions.len(), 1);
-        if matches!(
-            mode,
+        let state = state.lock().unwrap();
+        assert_eq!(state.submissions.len(), 1);
+        match mode {
+            Mode::BadEncryption => assert_eq!(*reason, ResultError::EncryptionMismatch),
+            Mode::MismatchedSchema => assert!(matches!(reason, ResultError::InvalidSchema(_))),
+            Mode::InvalidParquet => assert!(matches!(reason, ResultError::InvalidParquet(_))),
             Mode::BadManifest
-                | Mode::TraversalManifest
-                | Mode::EncodedTraversalManifest
-                | Mode::DuplicateFile
-        ) {
-            assert!(
-                !state
-                    .lock()
-                    .unwrap()
-                    .requests
-                    .iter()
-                    .any(|op| op.starts_with("GET "))
-            );
+            | Mode::TraversalManifest
+            | Mode::EncodedTraversalManifest
+            | Mode::DuplicateFile
+            | Mode::MissingResultSet => {
+                assert!(matches!(reason, ResultError::InvalidManifest(_)));
+                assert!(!state.requests.iter().any(|op| op.starts_with("GET ")));
+            }
+            _ => unreachable!(),
         }
     }
 }

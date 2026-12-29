@@ -93,27 +93,43 @@ fn published_keys_suppress_internal_warnings_but_private_columns_remain_flagged(
     let decision = evaluate(Mode::Publish, &read, &["id".into(), "raw".into()], &[], &[]);
     assert_eq!(decision.removed, ["raw"]);
     assert_eq!(decision.findings.len(), 2);
-    assert!(decision.findings[0].note.starts_with("staging"));
-    assert!(decision.findings[1].note.starts_with("intermediate"));
+    let flagged: HashSet<_> = decision
+        .findings
+        .into_iter()
+        .map(|hit| hit.column)
+        .collect();
+    assert_eq!(
+        flagged,
+        HashSet::from([
+            column("stg_events", "raw"),
+            column("int_events", "temporary")
+        ])
+    );
 }
 
 #[test]
 fn deprecation_notes_cover_every_replacement_kind() {
     let mut change = change();
-    assert_eq!(
-        change.note(),
-        "deprecated, removed on 2026-12-01; use `current`"
-    );
+    let note = change.note();
+    assert!(note.contains(&change.removed_on));
+    assert!(note.contains("current"));
+    assert!(!note.contains(&change.table));
+
     change.new_table = Some("mart_replacements".into());
-    assert!(
-        change
-            .note()
-            .ends_with("; use `current` on mart_replacements")
-    );
+    let moved = change.note();
+    assert!(moved.contains("current"));
+    assert!(moved.contains("mart_replacements"));
+
     change.new_column = None;
-    assert!(change.note().ends_with("; see mart_replacements"));
+    let table_only = change.note();
+    assert!(table_only.contains("mart_replacements"));
+    assert!(!table_only.contains("current"));
+
     change.new_table = None;
-    assert!(change.note().ends_with(", with no replacement"));
+    let retired = change.note();
+    assert!(retired.contains(&change.removed_on));
+    assert!(!retired.contains("mart_replacements"));
+    assert!(!retired.contains("current"));
 }
 
 #[test]

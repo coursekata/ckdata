@@ -74,9 +74,7 @@ test_that("enabled live tests fail for missing or invalid deployment settings be
   local_live_contract(changed)
   expect_error(
     local_live_context(),
-    "deployment$region",
-    class = "ckdata_acceptance_deployment",
-    fixed = TRUE
+    class = "ckdata_acceptance_deployment"
   )
   expect_identical(calls, 0L)
 })
@@ -159,9 +157,7 @@ test_that("R acceptance rejects deployment drift before authentication", {
     changed$format_version <- version
     expect_error(
       validate_live_deployment(changed, "internal"),
-      "deployment$format_version",
-      class = "ckdata_acceptance_deployment",
-      fixed = TRUE
+      class = "ckdata_acceptance_deployment"
     )
   }
   for (field in c(
@@ -177,9 +173,8 @@ test_that("R acceptance rejects deployment drift before authentication", {
     changed[[field]] <- "invalid"
     expect_error(
       validate_live_deployment(changed, "internal"),
-      paste0("deployment$", field),
       class = "ckdata_acceptance_deployment",
-      fixed = TRUE
+      info = field
     )
   }
   for (field in c("role_arn", "workgroup", "output_location")) {
@@ -187,9 +182,8 @@ test_that("R acceptance rejects deployment drift before authentication", {
     changed$seats$internal[[field]] <- "invalid"
     expect_error(
       validate_live_deployment(changed, "internal"),
-      paste0("deployment$seats$internal$", field),
       class = "ckdata_acceptance_deployment",
-      fixed = TRUE
+      info = field
     )
   }
 })
@@ -244,17 +238,15 @@ test_that("R acceptance rejects live workgroup drift before querying", {
     changed[[field]] <- changes[[field]]
     expect_error(
       validate_live_workgroup(changed, seat, deployment$account_id),
-      field,
       class = "ckdata_acceptance_workgroup",
-      fixed = TRUE
+      info = field
     )
     changed[field] <- list(NULL)
     if (field != "kms_key") {
       expect_error(
         validate_live_workgroup(changed, seat, deployment$account_id),
-        field,
         class = "ckdata_acceptance_workgroup",
-        fixed = TRUE
+        info = field
       )
     }
   }

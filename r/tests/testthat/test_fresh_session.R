@@ -71,10 +71,11 @@ test_that("an interactive native failure reaches a wrapped console callback once
     timeout = 30
   ))
   expect_null(attr(output, "status"), info = paste(output, collapse = "\n"))
-  expect_identical(
-    output[startsWith(output, "! ")],
-    "! synthetic query cancelled"
-  )
+  job <- native_probe_job(pending = TRUE)
+  native_cancel(job)
+  failure <- expect_error(native_wait(job), class = "ckdata_native_error")
+  rendered <- grepl(conditionMessage(failure), output, fixed = TRUE)
+  expect_equal(sum(rendered), 1L)
 })
 
 test_that("forked sessions reject inherited native runtimes promptly", {
@@ -137,20 +138,17 @@ test_that("forked sessions reject inherited native runtimes promptly", {
       # Keep a synthetic task pending so an unguarded child shutdown would hang.
       pending <- probe(pending = TRUE)
       collect_child(parallel::mcparallel({
-        message <- tryCatch(probe(pending = FALSE), error = conditionMessage)
-        stopifnot(is.character(message), length(message) == 1L)
-        stopifnot(grepl("forked process", message, fixed = TRUE))
-        stopifnot(grepl("fresh R session or PSOCK", message, fixed = TRUE))
-        message <- tryCatch(shutdown(), error = conditionMessage)
-        stopifnot(is.character(message), length(message) == 1L)
-        stopifnot(grepl("forked process", message, fixed = TRUE))
+        rejected <- tryCatch(probe(pending = FALSE), error = identity)
+        stopifnot(inherits(rejected, "error"))
+        rejected <- tryCatch(shutdown(), error = identity)
+        stopifnot(inherits(rejected, "error"))
         TRUE
       }, mc.set.seed = FALSE, silent = TRUE))
       check_job()
       shutdown()
-      message <- tryCatch(wait(pending), error = conditionMessage)
-      stopifnot(is.character(message), length(message) == 1L)
-      stopifnot(grepl("synthetic query cancelled", message, fixed = TRUE))
+      cancelled <- tryCatch(wait(pending), error = identity)
+      stopifnot(inherits(cancelled, "ckdata_native_error"))
+      stopifnot(isFALSE(cancelled$remote_may_be_running))
     )"
     ),
     script

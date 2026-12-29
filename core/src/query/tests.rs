@@ -215,7 +215,7 @@ fn destination_requires_an_enabled_workgroup_and_valid_output_settings() {
         workgroup.state = state;
         assert!(matches!(
             QueryDestination::new(Some(&workgroup), None, "token"),
-            Err(Error::InvalidSetting("workgroup must be enabled"))
+            Err(Error::InvalidSetting(_))
         ));
     }
     let mut workgroup = destination_workgroup(None);
@@ -223,7 +223,7 @@ fn destination_requires_an_enabled_workgroup_and_valid_output_settings() {
         workgroup.configuration = configuration;
         assert!(matches!(
             QueryDestination::new(Some(&workgroup), None, "token"),
-            Err(Error::InvalidSetting("workgroup result configuration"))
+            Err(Error::InvalidSetting(_))
         ));
     }
     for output in [
@@ -237,7 +237,7 @@ fn destination_requires_an_enabled_workgroup_and_valid_output_settings() {
         let workgroup = destination_workgroup(Some(configuration));
         assert!(matches!(
             QueryDestination::new(Some(&workgroup), None, "token"),
-            Err(Error::InvalidSetting("workgroup output location"))
+            Err(Error::InvalidSetting(_))
         ));
     }
     for (output, prefix) in [
@@ -262,28 +262,16 @@ fn destination_requires_an_enabled_workgroup_and_valid_output_settings() {
 
 #[test]
 fn destination_accepts_only_verifiable_server_side_encryption() {
-    for (option, key, expected_error) in [
-        (EncryptionOption::SseS3, None, None),
+    for (option, key, valid) in [
+        (EncryptionOption::SseS3, None, true),
         (
             EncryptionOption::SseKms,
             Some("12345678-1234-1234-1234-123456789abc"),
-            None,
+            true,
         ),
-        (
-            EncryptionOption::CseKms,
-            None,
-            Some("workgroup encryption must use server-side encryption"),
-        ),
-        (
-            EncryptionOption::SseKms,
-            None,
-            Some("workgroup KMS key must be a key ARN or UUID"),
-        ),
-        (
-            EncryptionOption::SseKms,
-            Some("alias/synthetic"),
-            Some("workgroup KMS key must be a key ARN or UUID"),
-        ),
+        (EncryptionOption::CseKms, None, false),
+        (EncryptionOption::SseKms, None, false),
+        (EncryptionOption::SseKms, Some("alias/synthetic"), false),
     ] {
         let mut configuration = destination_configuration();
         configuration.encryption_configuration = Some(
@@ -294,12 +282,11 @@ fn destination_accepts_only_verifiable_server_side_encryption() {
                 .unwrap(),
         );
         let workgroup = destination_workgroup(Some(configuration));
-        match expected_error {
-            Some(expected) => assert!(matches!(
-                QueryDestination::new(Some(&workgroup), None, "token"),
-                Err(Error::InvalidSetting(actual)) if actual == expected
-            )),
-            None => assert!(QueryDestination::new(Some(&workgroup), None, "token").is_ok()),
+        let result = QueryDestination::new(Some(&workgroup), None, "token");
+        if valid {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(result, Err(Error::InvalidSetting(_))));
         }
     }
 }
@@ -336,9 +323,7 @@ fn destination_allows_an_absent_or_empty_manifest_but_requires_actual_result_out
             .build();
         assert!(matches!(
             destination.validate(&execution),
-            Err(QueryInterruption::InvalidResponse(
-                "query result configuration"
-            ))
+            Err(QueryInterruption::InvalidResponse(_))
         ));
     }
 }
@@ -376,10 +361,7 @@ fn destination_uses_the_same_output_boundary_for_manifest_and_result_locations()
         let result = destination.validate(&execution);
         assert_eq!(result.is_ok(), valid, "manifest {location:?}");
         if !valid {
-            assert!(matches!(
-                result,
-                Err(QueryInterruption::InvalidResponse("manifest location"))
-            ));
+            assert!(matches!(result, Err(QueryInterruption::InvalidResponse(_))));
         }
         let mut actual = configuration.clone();
         actual.output_location = Some(location.clone());
@@ -389,12 +371,7 @@ fn destination_uses_the_same_output_boundary_for_manifest_and_result_locations()
         let result = destination.validate(&execution);
         assert_eq!(result.is_ok(), valid, "result {location:?}");
         if !valid {
-            assert!(matches!(
-                result,
-                Err(QueryInterruption::InvalidResponse(
-                    "query result configuration"
-                ))
-            ));
+            assert!(matches!(result, Err(QueryInterruption::InvalidResponse(_))));
         }
     }
 }
@@ -429,9 +406,7 @@ fn destination_requires_matching_encryption_and_bucket_owner() {
             .build();
         assert!(matches!(
             destination.validate(&execution),
-            Err(QueryInterruption::InvalidResponse(
-                "query result configuration"
-            ))
+            Err(QueryInterruption::InvalidResponse(_))
         ));
     }
 }

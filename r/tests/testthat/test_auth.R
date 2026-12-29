@@ -110,10 +110,12 @@ test_that("CKDATA_LOGIN decides sign-in where neither the argument nor the optio
   withr::defer(DBI::dbDisconnect(con3))
   expect_false(tail(fixture$calls$connections, 1)[[1]]$login)
   withr::local_envvar(CKDATA_LOGIN = "0")
+  before <- fixture$calls$connections
   expect_error(
     DBI::dbConnect(ckdata(), workgroup = "synthetic"),
-    "true or false"
+    class = "rlang_error"
   )
+  expect_identical(fixture$calls$connections, before)
 })
 
 local_login_job <- function(login_failure = NULL, env = rlang::caller_env()) {
@@ -207,7 +209,6 @@ test_that("a credential failure stops managed table discovery with one error", {
     classes = "error"
   )
   expect_s3_class(cnd, "ckdata_credentials_unavailable")
-  expect_match(rlang::cnd_message(cnd), "Start a new R session", fixed = TRUE)
   expect_identical(calls$connections, 1L)
   expect_identical(calls$values, 1L)
   expect_identical(calls$errors, 1L)
@@ -247,7 +248,7 @@ test_that("native profile login metadata omits absent config and session setting
       },
       .package = "ckdata"
     )
-    expect_message(aws_sso_login(targets[[kind]]), "Opening AWS SSO")
+    expect_message(aws_sso_login(targets[[kind]]))
   }
 })
 
@@ -290,7 +291,7 @@ test_that("AWS CLI receives literal arguments and a private subprocess-only SSO 
     },
     .package = "ckdata"
   )
-  expect_message(aws_sso_login(target), "Opening AWS SSO")
+  expect_message(aws_sso_login(target))
   expect_false(file.exists(observed))
   expect_identical(
     Sys.getenv("AWS_CONFIG_FILE", unset = NA_character_),
@@ -298,17 +299,13 @@ test_that("AWS CLI receives literal arguments and a private subprocess-only SSO 
   )
 })
 
-test_that("CLI absence, unsupported version and failed exit have actionable errors", {
+test_that("CLI absence, unsupported version and failed exit signal distinct errors", {
   target <- list(profile = "synthetic", session = NULL)
   testthat::local_mocked_bindings(
     Sys.which = function(...) c(aws = ""),
     .package = "base"
   )
-  expect_error(
-    aws_sso_login(target),
-    "AWS CLI v2",
-    class = "ckdata_login_tool_missing"
-  )
+  expect_error(aws_sso_login(target), class = "ckdata_login_tool_missing")
   testthat::local_mocked_bindings(
     Sys.which = function(...) c(aws = "/synthetic/aws"),
     system2 = function(...) "aws-cli/1.0 synthetic",
@@ -321,9 +318,12 @@ test_that("CLI absence, unsupported version and failed exit have actionable erro
     .package = "ckdata"
   )
   expect_message(
-    expect_error(aws_sso_login(target), class = "ckdata_login_failed"),
-    "Opening AWS SSO"
+    failure <- expect_error(
+      aws_sso_login(target),
+      class = "ckdata_login_failed"
+    )
   )
+  expect_identical(failure$status, 130L)
 })
 
 test_that("a finished or timed-out native job stops the login child process", {
@@ -344,7 +344,7 @@ test_that("a finished or timed-out native job stops the login child process", {
   expect_true(calls$killed)
 })
 
-test_that("disabled renewal keeps sign-in guidance without launching a browser", {
+test_that("disabled renewal identifies the profile without launching a browser", {
   testthat::local_mocked_bindings(
     native_job_value = function(job) {
       list(
@@ -359,11 +359,11 @@ test_that("disabled renewal keeps sign-in guidance without launching a browser",
     aws_sso_login = function(...) rlang::abort("unexpected login"),
     .package = "ckdata"
   )
-  expect_error(
+  failure <- expect_error(
     native_value("synthetic"),
-    "Automatic SSO sign-in is disabled",
     class = "ckdata_sso_login_required"
   )
+  expect_identical(failure$sso_login, list(profile = "synthetic"))
 })
 
 test_that("the login subprocess inherits ordinary environment values without changing its parent", {

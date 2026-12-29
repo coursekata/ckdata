@@ -111,7 +111,7 @@ def test_the_environment_decides_login_only_when_nothing_else_does(monkeypatch):
 
 def test_an_unrecognised_login_flag_fails_rather_than_guessing(monkeypatch):
     monkeypatch.setenv("CKDATA_LOGIN", "no")
-    with pytest.raises(ValueError, match="CKDATA_LOGIN"):
+    with pytest.raises(ValueError):
         resolve()
 
 

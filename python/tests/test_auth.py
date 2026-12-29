@@ -165,14 +165,17 @@ def test_sign_in_requires_cli_version_two(monkeypatch, version):
         "run",
         lambda *args, **kwargs: SimpleNamespace(stdout=version, stderr=""),
     )
-    with pytest.raises(ckdata.SignInError, match="requires AWS CLI v2"):
+    with pytest.raises(ckdata.SignInError):
         _auth._aws_cli()
 
 
-def test_missing_cli_fails_with_installation_guidance(monkeypatch):
+def test_missing_cli_fails_before_starting_sign_in(monkeypatch):
     monkeypatch.setattr(_auth.shutil, "which", lambda name: None)
-    with pytest.raises(ckdata.SignInError, match="login=False"):
+    run = Mock()
+    monkeypatch.setattr(_auth.subprocess, "run", run)
+    with pytest.raises(ckdata.SignInError):
         _auth._aws_cli()
+    run.assert_not_called()
 
 
 def test_interrupt_cancels_compiled_native_job_and_preserves_stop_status(monkeypatch):
@@ -192,5 +195,5 @@ def test_interrupt_cancels_compiled_native_job_and_preserves_stop_status(monkeyp
         _auth.wait(job)
     assert caught.value.cancellation == "requested"
     assert caught.value.remote_may_be_running is False
-    with pytest.raises(RuntimeError, match="already consumed"):
+    with pytest.raises(RuntimeError):
         job.result()

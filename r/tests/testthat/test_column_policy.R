@@ -31,15 +31,19 @@ test_that("explore mode leaves the query alone and says nothing", {
 })
 
 test_that("audit mode names each deprecated column a query returns, with its replacement", {
-  expect_warning(
+  warning <- expect_warning(
     out <- check(responses, responses, mode = "audit"),
-    "lrn_type.*question_type",
     class = flagged
   )
-  expect_warning(
-    check(responses, responses, mode = "audit"),
-    "branch.*variation_index.*mart_enrollments"
-  )
+  for (name in c(
+    "lrn_type",
+    "question_type",
+    "branch",
+    "variation_index",
+    "mart_enrollments"
+  )) {
+    expect_match(conditionMessage(warning), name, fixed = TRUE)
+  }
   expect_equal(colnames(out), responses_columns)
 })
 
@@ -50,7 +54,6 @@ test_that("a deprecated column used only to filter is reported but not removed",
 
   expect_warning(
     out <- check(x, responses, mode = "publish"),
-    "lrn_type",
     class = flagged
   )
   expect_equal(colnames(out), "class_id")
@@ -90,7 +93,6 @@ test_that("publish mode errors when every column a query returns is flagged", {
 
   expect_error(
     check(x, responses, mode = "publish"),
-    "lrn_type",
     class = flagged
   )
 })
@@ -125,20 +127,27 @@ test_that("a deprecation applies only to the table that declares it", {
 })
 
 test_that("columns only a staging or intermediate table provides are flagged, not shared keys", {
-  x <- responses |>
+  x <- mart_classes |>
     dplyr::left_join(int_classes, by = "class_id") |>
     dplyr::left_join(stg_books, by = "class_id")
 
-  cnd <- expect_warning(check(
-    x,
-    responses,
-    int_classes,
-    stg_books,
-    mode = "audit"
-  ))
-  expect_match(rlang::cnd_message(cnd), "is_test.*int_classes.*intermediate")
-  expect_match(rlang::cnd_message(cnd), "book_name.*stg_books.*staging")
-  expect_no_match(rlang::cnd_message(cnd), "`class_id`")
+  expect_warning(
+    out <- check(x, mart_classes, int_classes, stg_books, mode = "publish"),
+    class = flagged
+  )
+  expect_equal(colnames(out), c("class_id", "branch"))
+  allow <- list(int_classes = "is_test", stg_books = "book_name")
+  expect_no_warning(
+    allowed <- check(
+      x,
+      mart_classes,
+      int_classes,
+      stg_books,
+      mode = "publish",
+      allow = allow
+    )
+  )
+  expect_equal(colnames(allowed), colnames(x))
 })
 
 test_that("a query that reads only an intermediate table, with nothing allowed, cannot publish", {

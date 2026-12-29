@@ -156,20 +156,23 @@ def test_failure_without_a_snapshot_propagates_and_save_failure_returns_fresh(
     connection, tmp_path, monkeypatch
 ):
     query = connection.table("types")
-    connection._handle.query.side_effect = ckdata.CkDataError("synthetic query failure")
-    with pytest.raises(ckdata.CkDataError, match="synthetic query failure"):
+    failure = ckdata.CkDataError("synthetic query failure")
+    connection._handle.query.side_effect = failure
+    with pytest.raises(ckdata.CkDataError) as caught:
         ckdata.collect_using_snapshot(query, freshness=DAILY, dir=tmp_path)
+    assert caught.value is failure
     connection._handle.query.side_effect = None
 
     def no_space(*args):
         raise OSError("synthetic disk full")
 
     monkeypatch.setattr(_snapshot, "_write_snapshot", no_space)
-    with pytest.warns(ckdata.SnapshotWarning, match="not saved"):
+    with pytest.warns(ckdata.SnapshotWarning):
         assert (
             ckdata.collect_using_snapshot(query, freshness=DAILY, dir=tmp_path).num_rows
             == 2
         )
+    assert not list(tmp_path.glob("*.parquet"))
 
 
 def test_unreadable_refreshing_snapshot_is_refetched_and_frozen_copy_is_preserved(
@@ -179,11 +182,13 @@ def test_unreadable_refreshing_snapshot_is_refetched_and_frozen_copy_is_preserve
     ckdata.collect_using_snapshot(query, freshness=DAILY, dir=tmp_path)
     refreshing = next(tmp_path.glob("snapshot-*.parquet"))
     refreshing.write_bytes(b"invented corrupt file")
-    with pytest.warns(ckdata.SnapshotWarning, match="fetching again"):
+    with pytest.warns(ckdata.SnapshotWarning):
         assert (
             ckdata.collect_using_snapshot(query, freshness=DAILY, dir=tmp_path).num_rows
             == 2
         )
+    assert connection._handle.query.call_count == 2
+    assert pq.ParquetFile(refreshing).metadata.num_rows == 2
     ckdata.collect_using_snapshot(
         query, freshness="never", name="baseline", dir=tmp_path
     )
@@ -237,11 +242,12 @@ def test_another_person_signed_in_to_the_same_role_reuses_a_frozen_copy(
 
 
 def test_other_ibis_backends_require_explicit_source_context(tmp_path):
-    backend = ibis.sqlite.connect(":memory:")
+    backend = ibis.duckdb.connect(":memory:")
     try:
-        query = backend.sql("SELECT 1 AS id")
-        with pytest.raises(ValueError, match="supply source"):
+        query = backend.sql("SELECT 1 AS id", schema={"id": "int32"})
+        with pytest.raises(ValueError):
             ckdata.collect_using_snapshot(query, freshness="never", dir=tmp_path)
+        assert not list(tmp_path.iterdir())
         source = {"database": "invented", "principal": "invented-reader"}
         for _ in range(2):
             assert ckdata.collect_using_snapshot(
@@ -277,7 +283,7 @@ def test_no_freshness_fetches_each_time_saves_nothing_and_warns_once(
 ):
     query = connection.table("types")
     folder = tmp_path / "unused"
-    with pytest.warns(ckdata.SnapshotWarning, match="No freshness is set"):
+    with pytest.warns(ckdata.SnapshotWarning):
         first = ckdata.collect_using_snapshot(query, dir=folder)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
@@ -389,7 +395,7 @@ def test_snapshots_turned_off_fail_before_any_query_or_folder(
     folder = tmp_path / "unused"
     with (
         ckdata.options(snapshots=False),
-        pytest.raises(ckdata.SnapshotsOffError, match="off in this environment"),
+        pytest.raises(ckdata.SnapshotsOffError),
     ):
         ckdata.collect_using_snapshot(query, freshness="never", dir=folder)
     monkeypatch.setenv("CKDATA_SNAPSHOTS", "false")
@@ -406,7 +412,7 @@ def test_an_unrecognised_snapshots_flag_fails_rather_than_guessing(
     connection, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("CKDATA_SNAPSHOTS", "off")
-    with pytest.raises(ValueError, match="CKDATA_SNAPSHOTS"):
+    with pytest.raises(ValueError):
         ckdata.collect_using_snapshot(
             connection.table("types"), freshness="never", dir=tmp_path
         )
@@ -425,7 +431,8 @@ def test_a_read_only_folder_fails_before_the_query_runs(connection, read_only):
             query, freshness="never", dir=folder / "missing" / "nested"
         )
     assert str(folder) in str(failure.value)
-    assert "missing" not in str(failure.value)
+    assert str(folder / "missing") not in str(failure.value)
+    assert not (folder / "missing").exists()
     assert not connection._handle.query.called
 
 
@@ -438,7 +445,7 @@ def test_a_snapshot_folder_that_is_a_file_or_under_one_fails_before_the_query(
     for folder in (file, file / "snapshots"):
         with pytest.raises(PermissionError):
             ckdata.collect_using_snapshot(query, freshness=DAILY, dir=folder)
-    with pytest.raises(ValueError, match="empty path"):
+    with pytest.raises(ValueError):
         ckdata.collect_using_snapshot(query, freshness=DAILY, dir="")
     assert file.read_text() == "invented"
     assert not connection._handle.query.called

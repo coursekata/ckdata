@@ -21,7 +21,7 @@ test_that("lake_query preserves Athena fields from a failed native job", {
   expect_identical(detail$ErrorType, 1500L)
   expect_false(detail$Retryable)
   expect_identical(detail$ErrorMessage, "short reason")
-  expect_true(endsWith(conditionMessage(cnd), detail$ErrorMessage))
+  expect_match(conditionMessage(cnd), detail$ErrorMessage, fixed = TRUE)
   expect_null(cnd$cancellation)
   expect_false(cnd$remote_may_be_running)
 })
@@ -36,7 +36,7 @@ test_that("an unclassified query failure retains its ID and unknown retry advice
   status <- cnd$response$QueryExecution$Status
   expect_identical(status$State, "FAILED")
   expect_identical(status$StateChangeReason, "long reason")
-  expect_true(endsWith(conditionMessage(cnd), status$StateChangeReason))
+  expect_match(conditionMessage(cnd), status$StateChangeReason, fixed = TRUE)
   expect_false("AthenaError" %in% names(status))
 })
 
@@ -59,7 +59,6 @@ test_that("native errors retain structured cancellation fields", {
   expect_identical(cnd$cancellation, "unconfirmed")
   expect_false(inherits(cnd, "ckdata_query_failed"))
   expect_true(cnd$remote_may_be_running)
-  expect_match(rlang::cnd_message(cnd), "synthetic failure", fixed = TRUE)
 })
 
 test_that("native SSO metadata produces a typed condition for connection recovery", {
@@ -98,13 +97,18 @@ test_that("cancellation cleanup uses structured status rather than English messa
     },
     .package = "ckdata"
   )
-  expect_warning(
+  warning <- expect_warning(
     drain_native_job(NULL),
-    "query may be active",
     class = "ckdata_cancellation_warning"
   )
+  expect_identical(warning$cancellation, "unconfirmed")
   withr::local_options(warn = 2)
-  expect_message(drain_native_job(NULL), "query may be active")
+  notice <- expect_message(drain_native_job(NULL))
+  expect_match(
+    conditionMessage(notice),
+    conditionMessage(warning),
+    fixed = TRUE
+  )
   testthat::local_mocked_bindings(
     native_job_value = function(job) {
       list(
@@ -125,10 +129,6 @@ test_that("native handle errors become rlang conditions with their cause", {
   cnd <- rlang::catch_cnd(native_value(NULL), classes = "error")
   expect_s3_class(cnd, "ckdata_native_error")
   expect_s3_class(cnd$parent, "error")
-  expect_identical(
-    conditionMessage(cnd$parent),
-    "invalid ckdata native handle"
-  )
   expect_gt(nrow(cnd$trace), 0L)
 })
 

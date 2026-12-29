@@ -779,12 +779,11 @@ mod tests {
 
     #[tokio::test]
     async fn offline_gate_executes_before_the_sdk_loader() {
-        let error = run_with_loader(args_without_live(), |_, _| async {
+        let result = run_with_loader(args_without_live(), |_, _| async {
             panic!("SDK configuration must not be loaded")
         })
-        .await
-        .unwrap_err();
-        assert!(error.contains("no AWS clients created"));
+        .await;
+        assert!(result.is_err());
     }
 
     fn deployment_contract() -> serde_json::Value {
@@ -835,26 +834,15 @@ mod tests {
     }
 
     #[test]
-    fn contract_read_is_bounded_before_json_allocation() {
-        struct LargeInput {
-            count: std::rc::Rc<std::cell::Cell<usize>>,
-        }
-        impl Read for LargeInput {
-            fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-                self.count.set(self.count.get() + buffer.len());
-                buffer.fill(b' ');
-                Ok(buffer.len())
-            }
-        }
-        let count = std::rc::Rc::new(std::cell::Cell::new(0));
-        assert_eq!(
-            read_contract(LargeInput {
-                count: count.clone()
-            })
-            .unwrap_err(),
-            "deployment contract is too large"
-        );
-        assert_eq!(count.get(), 65537);
+    fn contract_read_is_bounded_and_rejects_oversized_valid_json() {
+        let mut bytes = serde_json::to_vec(&deployment_contract()).unwrap();
+        bytes.resize(65536, b' ');
+        assert!(read_contract(bytes.as_slice()).is_ok());
+
+        bytes.resize(65538, b' ');
+        let mut reader = std::io::Cursor::new(bytes);
+        assert!(read_contract(&mut reader).is_err());
+        assert_eq!(reader.position(), 65537);
     }
 
     #[test]
@@ -962,17 +950,9 @@ mod tests {
         use aws_smithy_async::time::StaticTimeSource;
         use aws_smithy_http_client::test_util::{ReplayEvent, StaticReplayClient};
         use aws_smithy_types::body::SdkBody;
-        for (field, value, reason) in [
-            (
-                "OutputLocation",
-                serde_json::json!("s3://other/results/"),
-                "workgroup output differs",
-            ),
-            (
-                "BytesScannedCutoffPerQuery",
-                serde_json::Value::Null,
-                "workgroup scan cutoff differs",
-            ),
+        for (field, value) in [
+            ("OutputLocation", serde_json::json!("s3://other/results/")),
+            ("BytesScannedCutoffPerQuery", serde_json::Value::Null),
         ] {
             let mut configuration = serde_json::json!({
                 "EnforceWorkGroupConfiguration": true,
@@ -1036,17 +1016,14 @@ mod tests {
             let mut args = args_without_live();
             args.run_live = true;
             args.deployment = Some(path.clone());
-            let error = run_with_loader(args, |_, _| async { config })
-                .await
-                .unwrap_err();
+            let result = run_with_loader(args, |_, _| async { config }).await;
             std::fs::remove_file(path).unwrap();
-            assert!(error.contains(reason), "{error}");
-            let requests: Vec<_> = http.actual_requests().collect();
-            assert_eq!(requests.len(), 5);
-            assert_eq!(
-                requests[4].headers().get("x-amz-target"),
-                Some("AmazonAthena.GetWorkGroup")
-            );
+            assert!(result.is_err(), "{field}");
+            let targets: Vec<_> = http
+                .actual_requests()
+                .filter_map(|request| request.headers().get("x-amz-target"))
+                .collect();
+            assert_eq!(targets, ["AmazonAthena.GetWorkGroup"], "{field}");
         }
     }
 

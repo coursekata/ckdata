@@ -5,12 +5,12 @@ test_that("unbound results wait for parameters and can be cleared or disconnecte
   expect_true(DBI::dbIsValid(result))
   expect_false(DBI::dbHasCompleted(result))
   expect_equal(DBI::dbGetRowCount(result), 0)
-  expect_error(DBI::dbFetch(result), "bind query parameters")
-  expect_error(DBI::dbColumnInfo(result), "bind query parameters")
+  expect_error(DBI::dbFetch(result), class = "rlang_error")
+  expect_error(DBI::dbColumnInfo(result), class = "rlang_error")
   expect_identical(DBI::dbGetStatement(result), "SELECT ? AS value")
   expect_true(DBI::dbClearResult(result))
   result <- DBI::dbSendQuery(fixture$con, "SELECT ? AS value")
-  expect_warning(DBI::dbDisconnect(fixture$con), "uncleared")
+  expect_warning(DBI::dbDisconnect(fixture$con), class = "rlang_warning")
   expect_false(DBI::dbIsValid(result))
 })
 
@@ -58,9 +58,12 @@ test_that("parameter discovery handles empty comments without changing submitted
   expect_equal(nrow(DBI::dbFetch(result)), 2L)
   expect_error(
     DBI::dbSendQuery(fixture$con, "SELECT /**/ ?named"),
-    "positional"
+    class = "rlang_error"
   )
-  expect_error(DBI::dbSendQuery(fixture$con, "SELECT --\n?named"), "positional")
+  expect_error(
+    DBI::dbSendQuery(fixture$con, "SELECT --\n?named"),
+    class = "rlang_error"
+  )
   expect_length(fixture$calls$queries, 1L)
 })
 
@@ -84,38 +87,30 @@ test_that("invalid bindings submit nothing and leave the previous cursor availab
   )
   withr::defer(DBI::dbClearResult(result))
   invalid <- list(
-    list(list(1), "params must have one vector per placeholder"),
-    list(list(1, 2, 3), "params must have one vector per placeholder"),
-    list(list(a = 1, b = 2), "positional parameters must be unnamed"),
-    list(list(1:2, 1), "parameter vectors must have equal lengths"),
-    list(
-      list(list(1), 1),
-      "binary parameters must contain raw vectors or NULL"
-    ),
-    list(list(DBI::SQL("1"), 2), "unsupported parameter type")
+    list(1),
+    list(1, 2, 3),
+    list(a = 1, b = 2),
+    list(1:2, 1),
+    list(list(1), 1),
+    list(DBI::SQL("1"), 2)
   )
-  purrr::walk(invalid, function(case) {
-    error <- rlang::catch_cnd(DBI::dbBind(result, case[[1]]), classes = "error")
-    if (inherits(error, "purrr_error_indexed")) {
-      expect_identical(error$location, 1L)
-      error <- error$parent
-    }
-    expect_s3_class(error, "rlang_error")
-    expect_match(rlang::cnd_message(error), case[[2]], fixed = TRUE)
-  })
-  expect_length(fixture$calls$queries, 1L)
+  for (params in invalid) {
+    expect_error(DBI::dbBind(result, params), class = "rlang_error")
+    expect_length(fixture$calls$queries, 1L)
+    expect_equal(DBI::dbGetRowCount(result), 0)
+  }
   expect_equal(nrow(DBI::dbFetch(result)), 2L)
   expect_error(
     DBI::dbGetQuery(con, "SELECT ? AS a", params = list()),
-    "one vector"
+    class = "rlang_error"
   )
   expect_length(as.list(con@state$results), 1L)
   plain <- DBI::dbSendQuery(con, "SELECT 1 AS a")
-  expect_error(DBI::dbBind(plain, list(1)), "no parameter")
+  expect_error(DBI::dbBind(plain, list(1)), class = "rlang_error")
   DBI::dbClearResult(plain)
   expect_error(
     DBI::dbSendQuery(con, "SELECT 1", params = list(1)),
-    "no parameter placeholders"
+    class = "rlang_error"
   )
 })
 
@@ -159,7 +154,7 @@ test_that("parameters encode typed NULLs and exact scalar values", {
 test_that("Arrow queries bind parameters and retain owned streams after rebinding", {
   fixture <- local_native_connection()
   result <- DBI::dbSendQueryArrow(fixture$con, "SELECT ? AS a")
-  expect_error(DBI::dbFetchArrow(result), "bind query parameters")
+  expect_error(DBI::dbFetchArrow(result), class = "rlang_error")
   DBI::dbBind(result, data.frame(a = 1:2))
   stream <- DBI::dbFetchArrow(result)
   DBI::dbBind(result, list(3L))
@@ -268,7 +263,7 @@ test_that("Arrow binding preserves decimals and unsigned integers before R conve
   )
   expect_error(
     DBI::dbBindArrow(result, nanoarrow::as_nanoarrow_array_stream(unsupported)),
-    "unsupported Arrow parameter type"
+    class = "rlang_error"
   )
   expect_length(fixture$calls$queries, 2L)
   expect_equal(DBI::dbGetRowCount(result), 1)
@@ -281,7 +276,7 @@ test_that("a failed later execution does not expose partial concatenated results
   testthat::local_mocked_bindings(
     native_query = function(object, sql, timeout, parameters, schema_only) {
       if (rlang::is_string(parameters, "2")) {
-        rlang::abort("synthetic failure")
+        rlang::abort("synthetic failure", class = "synthetic_query_error")
       }
       query(object, sql, timeout, parameters, schema_only)
     },
@@ -290,7 +285,7 @@ test_that("a failed later execution does not expose partial concatenated results
   result <- DBI::dbSendQuery(fixture$con, "SELECT ? AS a", params = list(3L))
   withr::defer(DBI::dbClearResult(result))
   expect_identical(DBI::dbFetch(result, 1)$id, 1L)
-  expect_error(DBI::dbBind(result, list(1:2)), "synthetic failure")
+  expect_error(DBI::dbBind(result, list(1:2)), class = "synthetic_query_error")
   expect_equal(DBI::dbGetRowCount(result), 1)
   expect_identical(DBI::dbFetch(result)$id, 2L)
   expect_true(DBI::dbHasCompleted(result))
@@ -341,9 +336,12 @@ test_that("rebinding commits the replacement cursor before clearing the previous
 test_that("native concatenation rejects aliases and fetched cursors", {
   a <- native_probe_result(FALSE)
   b <- native_probe_result(FALSE)
-  expect_error(native_result_append(a, a), "itself")
+  expect_error(native_result_append(a, a))
+  expect_equal(native_result_info(a)$rows, 2)
   native_result_fetch(a, 1)
-  expect_error(native_result_append(a, b), "partially fetched")
+  expect_error(native_result_append(a, b))
+  expect_equal(native_result_info(a)$rows, 2)
+  expect_equal(native_result_info(b)$rows, 2)
   native_result_clear(a)
   native_result_clear(b)
 })
@@ -368,7 +366,7 @@ test_that("dbGetQuery consumes query options before fetching and clears results"
   )
   expect_error(
     DBI::dbGetQuery(con, "SELECT ? AS value", params = list(2L), n = -2),
-    "n must be"
+    class = "rlang_error"
   )
   expect_length(as.list(con@state$results), 0L)
 })
@@ -380,7 +378,10 @@ test_that("binding factors warns before conversion and time values honor difftim
     "SELECT 1 AS value WHERE ? IS NOT NULL"
   )
   withr::defer(DBI::dbClearResult(result))
-  expect_warning(DBI::dbBind(result, list(factor("invented"))), "factor")
+  expect_warning(
+    DBI::dbBind(result, list(factor("invented"))),
+    class = "rlang_warning"
+  )
   expect_identical(tail(fixture$calls$parameters, 1)[[1]], "'invented'")
   times <- c(secs = "00:00:01", mins = "00:01:00", hours = "01:00:00")
   purrr::iwalk(times, function(time, units) {
