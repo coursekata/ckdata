@@ -27,10 +27,8 @@ if (!all(copied)) {
     call. = FALSE
   )
 }
-writeLines(
-  system2(rustc, "-vV", stdout = TRUE),
-  file.path(rust_notices, "rustc.txt")
-)
+rust_info <- system2(rustc, "-vV", stdout = TRUE)
+writeLines(rust_info, file.path(rust_notices, "rustc.txt"))
 
 # check DEBUG and NOT_CRAN environment variables
 env_debug <- Sys.getenv("DEBUG")
@@ -134,8 +132,67 @@ if (
   }
 }
 
-# read in the Makevars.in file checking
+windows_linker <- function() {
+  r <- file.path(R.home("bin"), "R.exe")
+  config <- function(name) {
+    value <- system2(r, c("CMD", "config", name), stdout = TRUE)
+    if (!is.null(attr(value, "status"))) {
+      stop("R could not report ", name, ".", call. = FALSE)
+    }
+    paste(value, collapse = " ")
+  }
+  settings <- c("SHLIB_LD", "SHLIB_LDFLAGS", "LDFLAGS")
+  driver <- vapply(settings, config, character(1))
+  command <- paste(c(driver, "-Wl,--version"), collapse = " ")
+  output <- system(command, intern = TRUE)
+  if (!length(output) || !is.null(attr(output, "status"))) {
+    stop("Could not identify the linker for ckdata.dll.", call. = FALSE)
+  }
+  output
+}
+
+# Older GNU linkers corrupt native thread-local storage in Windows Rust DLLs.
+windows_link_flags <- function(rust_info, sysroot) {
+  release <- grep("^release: ", rust_info, value = TRUE)
+  rust_version <- sub("^release: ([0-9.]+).*", "\\1", release)
+  if (numeric_version(rust_version) < "1.101") {
+    return("")
+  }
+
+  ld <- grep("^GNU ld ", windows_linker(), value = TRUE)
+  if (!length(ld)) {
+    return("")
+  }
+  ld_version <- regmatches(ld, regexpr("[0-9]+[.][0-9.]+", ld))
+  if (numeric_version(ld_version) >= "2.44") {
+    return("")
+  }
+
+  host <- sub("^host: ", "", grep("^host: ", rust_info, value = TRUE))
+  lld_dir <- file.path(sysroot, "lib", "rustlib", host, "bin", "gcc-ld")
+  lld_dir <- chartr("\\", "/", lld_dir)
+  if (!file.exists(file.path(lld_dir, "ld.lld.exe"))) {
+    stop(
+      "Linking ckdata.dll with Rust ",
+      rust_version,
+      " requires GNU ld 2.44 or newer or Rust's bundled LLD. ",
+      "Found GNU ld ",
+      ld_version,
+      " and no ld.lld.exe in ",
+      lld_dir,
+      ".",
+      call. = FALSE
+    )
+  }
+  message("Using Rust's LLD for ckdata.dll with GNU ld ", ld_version, ".")
+  sprintf('-fuse-ld=lld "-B%s"', lld_dir)
+}
+
 is_windows <- .Platform[["OS.type"]] == "windows"
+.link_flags <- ""
+if (is_windows && R.version$arch == "x86_64") {
+  .link_flags <- windows_link_flags(rust_info, sysroot)
+}
 
 # if windows we replace in the Makevars.win.in
 mv_fp <- ifelse(
@@ -166,6 +223,7 @@ new_txt <- gsub("@CRAN_FLAGS@", .cran_flags, mv_txt) |>
   gsub("@CLEAN_TARGET@", .clean_targets, x = _) |>
   gsub("@LIBDIR@", .libdir, x = _) |>
   gsub("@TARGET@", .target, x = _) |>
+  gsub("@LINK_FLAGS@", .link_flags, x = _, fixed = TRUE) |>
   gsub("@PANIC_EXPORTS@", .panic_exports, x = _) |>
   gsub("@MACOS_TARGET@", .macos_target, x = _)
 
