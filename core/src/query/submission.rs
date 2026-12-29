@@ -56,6 +56,7 @@ impl Submission {
                     .unwrap_or_else(|_| {
                         Err(Error::QuerySubmission {
                             outcome_unknown: true,
+                            response: None,
                             code: "submission timed out; submission outcome unknown".into(),
                             message: None,
                             request_token: request_token.into(),

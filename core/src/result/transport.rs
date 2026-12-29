@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::time::Duration;
 
+use crate::response::RequestFailure;
 use aws_sdk_athena::types::{EncryptionOption, QueryResultType, ResultConfiguration};
 use aws_sdk_s3::config::timeout::TimeoutConfig;
 use aws_sdk_s3::error::ProvideErrorMetadata;
@@ -104,6 +105,7 @@ pub(super) async fn manifest(
                     .unwrap_or("request failed")
                     .to_owned(),
                 message: crate::error::service_message(error.as_service_error()),
+                response: RequestFailure::new(error),
             })
         })?;
         let result_set = page
@@ -185,6 +187,7 @@ async fn object(
                         .unwrap_or("request failed")
                         .to_owned(),
                     message: crate::error::service_message(error.as_service_error()),
+                    response: RequestFailure::new(error),
                 })
         })
         .await
@@ -219,10 +222,11 @@ async fn object(
         .await
         .map_err(ResultError::Interrupted)?
         .map(|body| body.into_bytes())
-        .map_err(|_| {
+        .map_err(|error| {
             ResultError::Interrupted(QueryInterruption::RequestFailed {
                 operation: "GetObject body",
                 code: "response stream failed".into(),
+                response: RequestFailure::new(error),
                 message: None,
             })
         })

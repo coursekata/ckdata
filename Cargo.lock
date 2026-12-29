@@ -927,6 +927,7 @@ dependencies = [
  "aws-sdk-sts",
  "aws-smithy-async",
  "aws-smithy-http-client",
+ "aws-smithy-schema",
  "aws-smithy-types",
  "aws-types",
  "bytes",

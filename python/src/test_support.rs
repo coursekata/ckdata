@@ -48,6 +48,7 @@ pub(super) fn pending_job() -> PyResult<super::bridge::NativeJob> {
     super::bridge::spawn(cancellation, false, async move {
         cancel.cancelled().await;
         Err(ckdata::Error::QueryInterrupted {
+            response: None,
             query_id: Some("synthetic".into()),
             reason: ckdata::QueryInterruption::Cancelled,
             cancellation: ckdata::CancellationStatus::Requested,

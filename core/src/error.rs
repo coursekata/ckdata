@@ -1,5 +1,9 @@
-/// Errors contain no credential values or raw AWS authentication responses.
-#[derive(Debug, thiserror::Error)]
+use crate::response::RequestFailure;
+use aws_sdk_athena::operation::get_query_execution::GetQueryExecutionOutput;
+
+/// Detailed SDK failures can contain signed diagnostics. Display and Debug
+/// omit the underlying response.
+#[derive(thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
     #[error("invalid connection setting: {0}")]
@@ -7,13 +11,17 @@ pub enum Error {
     #[error("no AWS region was resolved; configure a region or supply one explicitly")]
     MissingRegion,
     #[error("AWS credentials could not be loaded; check the selected profile and AWS sign-in")]
-    CredentialsUnavailable,
+    CredentialsUnavailable { response: Option<RequestFailure> },
     #[error("AWS SSO sign-in is required for profile {profile}", profile = .target.profile)]
-    SsoLoginRequired { target: crate::SsoLoginTarget },
+    SsoLoginRequired {
+        target: crate::SsoLoginTarget,
+        response: Option<RequestFailure>,
+    },
     #[error("assuming the requested role failed ({code}){detail}", detail = message_suffix(.message))]
     AssumeRole {
         code: String,
         message: Option<String>,
+        response: RequestFailure,
     },
     #[error("STS returned incomplete or expired role credentials")]
     InvalidRoleCredentials,
@@ -26,6 +34,7 @@ pub enum Error {
         operation: &'static str,
         code: String,
         message: Option<String>,
+        response: RequestFailure,
     },
     #[error("AWS {0} returned an incomplete response")]
     InvalidServiceResponse(&'static str),
@@ -37,11 +46,16 @@ pub enum Error {
         message: Option<String>,
         request_token: String,
         outcome_unknown: bool,
+        response: Option<RequestFailure>,
     },
-    #[error("Athena query {query_id} failed: {reason}")]
-    QueryFailed { query_id: String, reason: String },
+    #[error("Athena query {query_id} failed")]
+    QueryFailed {
+        query_id: String,
+        response: Box<GetQueryExecutionOutput>,
+    },
     #[error("Athena query {query_id:?} interrupted: {reason}; cancellation {cancellation}")]
     QueryInterrupted {
+        response: Option<Box<GetQueryExecutionOutput>>,
         query_id: Option<String>,
         reason: crate::QueryInterruption,
         cancellation: crate::CancellationStatus,
@@ -59,7 +73,65 @@ pub enum Error {
     },
 }
 
+impl std::fmt::Debug for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(self, f)
+    }
+}
+
 impl Error {
+    pub fn binding_response(
+        &self,
+    ) -> Result<Option<crate::response::Document>, aws_smithy_schema::serde::SerdeError> {
+        match self {
+            Self::QueryFailed { response, .. }
+            | Self::QueryInterrupted {
+                response: Some(response),
+                ..
+            } => crate::response::athena_output(response.as_ref()).map(Some),
+            Self::SchemaRecovery { source, .. } => source.binding_response(),
+            _ => self
+                .request_failure()
+                .map(RequestFailure::binding_data)
+                .transpose(),
+        }
+    }
+
+    pub fn request_failure(&self) -> Option<&RequestFailure> {
+        match self {
+            Self::Service { response, .. } | Self::AssumeRole { response, .. } => Some(response),
+            Self::QuerySubmission { response, .. }
+            | Self::SsoLoginRequired { response, .. }
+            | Self::CredentialsUnavailable { response } => response.as_ref(),
+            Self::QueryInterrupted {
+                reason: crate::QueryInterruption::RequestFailed { response, .. },
+                ..
+            }
+            | Self::Result {
+                reason:
+                    crate::ResultError::Interrupted(crate::QueryInterruption::RequestFailed {
+                        response,
+                        ..
+                    }),
+                ..
+            } => Some(response),
+            Self::SchemaRecovery { source, .. } => source.request_failure(),
+            _ => None,
+        }
+    }
+
+    /// Identify the execution that failed, including a follow-up query used
+    /// to recover the schema of an empty result.
+    pub fn query_failure(&self) -> Option<(&str, &GetQueryExecutionOutput)> {
+        match self {
+            Self::QueryFailed {
+                query_id, response, ..
+            } => Some((query_id, response)),
+            Self::SchemaRecovery { source, .. } => source.query_failure(),
+            _ => None,
+        }
+    }
+
     /// Whether a query may still be running after this failure. Hosts should
     /// preserve this warning even when another condition caused their cleanup.
     pub fn remote_query_may_be_running(&self) -> bool {
@@ -91,21 +163,24 @@ pub(crate) fn service_message(
     service: Option<&impl aws_sdk_athena::error::ProvideErrorMetadata>,
 ) -> Option<String> {
     let service = service?;
-    let code = service.code()?.to_ascii_lowercase();
-    if ["signature", "token", "credential", "auth", "accesskey"]
-        .iter()
-        .any(|part| code.contains(part))
-        || matches!(
-            code.as_str(),
-            "unrecognizedclientexception" | "requestexpired" | "invalidsecurity"
-        )
-    {
+    if authentication_diagnostic(service.code()?) {
         return None;
     }
     service
         .message()
         .filter(|message| !message.is_empty())
         .map(str::to_owned)
+}
+
+pub(crate) fn authentication_diagnostic(code: &str) -> bool {
+    let code = code.to_ascii_lowercase();
+    ["signature", "token", "credential", "auth", "accesskey"]
+        .iter()
+        .any(|part| code.contains(part))
+        || matches!(
+            code.as_str(),
+            "unrecognizedclientexception" | "requestexpired" | "invalidsecurity"
+        )
 }
 
 pub(crate) fn message_suffix(message: &Option<String>) -> String {
@@ -130,12 +205,14 @@ mod tests {
             let error = Error::SchemaRecovery {
                 query_id: "original".into(),
                 source: Box::new(Error::QueryInterrupted {
+                    response: None,
                     query_id: Some("recovery".into()),
                     reason: crate::QueryInterruption::Cancelled,
                     cancellation,
                 }),
             };
             assert_eq!(error.cancellation_status(), Some(cancellation));
+            assert_eq!(error.query_failure(), None);
             assert_eq!(
                 error.remote_query_may_be_running(),
                 cancellation == crate::CancellationStatus::Unconfirmed
@@ -151,6 +228,7 @@ mod tests {
                 message: Some("outcome unknown in user-facing guidance".into()),
                 request_token: "synthetic".into(),
                 outcome_unknown,
+                response: None,
             };
             assert_eq!(error.remote_query_may_be_running(), outcome_unknown);
             assert_eq!(error.cancellation_status(), None);
@@ -168,6 +246,9 @@ mod tests {
                 operation: "test",
                 code: code.into(),
                 message: service_message(Some(&metadata)),
+                response: RequestFailure::new(aws_sdk_athena::error::SdkError::<
+                    aws_sdk_athena::operation::get_query_execution::GetQueryExecutionError,
+                >::construction_failure("synthetic")),
             };
             assert!(
                 error
@@ -193,6 +274,9 @@ mod tests {
                 operation: "test",
                 code: code.into(),
                 message: service_message(Some(&metadata)),
+                response: RequestFailure::new(aws_sdk_athena::error::SdkError::<
+                    aws_sdk_athena::operation::get_query_execution::GetQueryExecutionError,
+                >::construction_failure("synthetic")),
             };
             assert!(matches!(&error, Error::Service { message: None, .. }));
             assert!(

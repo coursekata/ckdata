@@ -124,8 +124,11 @@ fn native_probe_login_targets() -> List {
         legacy = login_target_list(legacy.clone()),
         profile = login_target_list(profile),
         direct = login_target_list(direct),
-        failure =
-            NativeFailure::from(ckdata::Error::SsoLoginRequired { target: legacy }).into_list()
+        failure = NativeFailure::from(ckdata::Error::SsoLoginRequired {
+            target: legacy,
+            response: None
+        })
+        .into_list()
     )
 }
 

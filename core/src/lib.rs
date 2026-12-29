@@ -7,10 +7,12 @@ mod error;
 mod location;
 mod metadata;
 mod query;
+pub mod response;
 mod result;
 mod settings;
 
 pub use auth::{SsoLogin, SsoLoginTarget, SsoOptions};
+pub use aws_sdk_athena as athena;
 pub use connection::{CallerIdentity, Connection};
 pub use error::Error;
 pub use metadata::{ColumnMetadata, TableMetadata, TablePage};

@@ -679,8 +679,11 @@ impl ServiceFixture {
         if matches!(self.mode, Mode::QueryFailed)
             || (recovery && matches!(self.mode, Mode::RecoveryFailed))
         {
-            value["QueryExecution"]["Status"] =
-                json!({"State": "FAILED", "StateChangeReason": "synthetic failure detail"});
+            value["QueryExecution"]["Status"] = json!({
+                "State": "FAILED",
+                "StateChangeReason": "synthetic failure detail",
+                "AthenaError": {"ErrorType": 999, "Retryable": true}
+            });
         }
         if matches!(self.mode, Mode::RecoverySlow) && state.polls == 1 {
             value["QueryExecution"]["Status"] = json!({"State": "RUNNING"});
@@ -1021,6 +1024,16 @@ async fn public_query_preserves_values_without_rewriting_sql_or_sorting_rows() {
         .query(SQL, &QueryOptions::default(), &QueryCancellation::new())
         .await
         .unwrap();
+    let terminal = result.response.query_execution().unwrap();
+    assert_eq!(terminal.query_execution_id(), Some(result.query_id()));
+    assert_eq!(terminal.work_group(), Some("synthetic"));
+    assert!(
+        terminal
+            .statistics()
+            .unwrap()
+            .data_manifest_location()
+            .is_some()
+    );
     assert_eq!(result.row_count(), 4);
     let expected_schema = Schema::new(vec![
         Field::new("label", DataType::Utf8, true),
@@ -1164,15 +1177,29 @@ async fn recovery_failures_retain_original_and_recovery_ids_without_recursing() 
             .unwrap_err();
         assert!(error.to_string().contains("synthetic-query"));
         assert!(error.to_string().contains("synthetic-recovery"));
+        if matches!(mode, Mode::RecoveryFailed) {
+            let (id, response) = error.query_failure().unwrap();
+            let status = response.query_execution().unwrap().status().unwrap();
+            assert_eq!(id, "synthetic-recovery");
+            assert_eq!(
+                status.state_change_reason(),
+                Some("synthetic failure detail")
+            );
+            let details = status.athena_error().unwrap();
+            assert_eq!(details.error_type, Some(999));
+            assert_eq!(details.error_category, None);
+            assert!(details.retryable());
+        } else {
+            assert_eq!(error.query_failure(), None);
+        }
         let Error::SchemaRecovery { query_id, source } = error else {
             panic!("missing recovery context")
         };
         assert_eq!(query_id, "synthetic-query");
         match *source {
-            Error::QueryFailed { query_id, reason } => {
+            Error::QueryFailed { query_id, .. } => {
                 assert!(matches!(mode, Mode::RecoveryFailed));
                 assert_eq!(query_id, "synthetic-recovery");
-                assert_eq!(reason, "synthetic failure detail");
             }
             Error::Result { query_id, reason } => {
                 assert_eq!(query_id, "synthetic-recovery");
@@ -1239,7 +1266,7 @@ async fn cancellation_stops_only_the_active_schema_recovery_execution() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, Error::SchemaRecovery { source, .. } if matches!(*source, Error::QueryInterrupted { query_id: Some(ref id), reason: QueryInterruption::Cancelled, cancellation: crate::CancellationStatus::Requested } if id == "synthetic-recovery"))
+        matches!(error, Error::SchemaRecovery { source, .. } if matches!(*source, Error::QueryInterrupted { query_id: Some(ref id), reason: QueryInterruption::Cancelled, cancellation: crate::CancellationStatus::Requested, .. } if id == "synthetic-recovery"))
     );
     let state = state.lock().unwrap();
     assert_eq!(state.submissions.len(), 2);
@@ -1268,7 +1295,7 @@ async fn recovery_shares_the_original_deadline_instead_of_resetting_it() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, Error::SchemaRecovery { source, .. } if matches!(*source, Error::QueryInterrupted { query_id: Some(ref id), reason: QueryInterruption::TimedOut, cancellation: crate::CancellationStatus::Requested } if id == "synthetic-recovery"))
+        matches!(error, Error::SchemaRecovery { source, .. } if matches!(*source, Error::QueryInterrupted { query_id: Some(ref id), reason: QueryInterruption::TimedOut, cancellation: crate::CancellationStatus::Requested, .. } if id == "synthetic-recovery"))
     );
     assert_eq!(Instant::now() - start, Duration::from_secs(2));
     assert_eq!(state.lock().unwrap().submissions.len(), 2);
@@ -1343,7 +1370,7 @@ async fn timezone_metadata_is_preserved_by_the_parquet_reader() {
 }
 
 #[tokio::test]
-async fn invalid_results_fail_without_partial_data_and_retain_modeled_service_guidance() {
+async fn invalid_results_fail_without_partial_data() {
     for (mode, expected) in [
         (
             Mode::BadManifest,
@@ -1359,28 +1386,12 @@ async fn invalid_results_fail_without_partial_data_and_retain_modeled_service_gu
         ),
         (Mode::BadEncryption, ResultError::EncryptionMismatch),
         (
-            Mode::MissingFile,
-            ResultError::Interrupted(QueryInterruption::RequestFailed {
-                operation: "GetObject",
-                code: "NoSuchKey".into(),
-                message: Some("synthetic detail".into()),
-            }),
-        ),
-        (
             Mode::MismatchedSchema,
             ResultError::InvalidSchema("files have inconsistent schemas"),
         ),
         (
             Mode::DuplicateFile,
             ResultError::InvalidManifest("duplicate data file"),
-        ),
-        (
-            Mode::ManifestFailure,
-            ResultError::Interrupted(QueryInterruption::RequestFailed {
-                operation: "GetQueryResults",
-                code: "InvalidRequestException".into(),
-                message: Some("synthetic manifest detail".into()),
-            }),
         ),
         (
             Mode::MissingResultSet,
@@ -1418,12 +1429,44 @@ async fn invalid_results_fail_without_partial_data_and_retain_modeled_service_gu
                     .any(|op| op.starts_with("GET "))
             );
         }
-        if matches!(mode, Mode::MissingFile) {
-            assert!(error.to_string().contains("synthetic detail"));
-        }
-        if matches!(mode, Mode::ManifestFailure) {
-            assert!(error.to_string().contains("synthetic manifest detail"));
-        }
+    }
+}
+
+#[tokio::test]
+async fn retrieval_failures_keep_the_original_service_response() {
+    for (mode, expected_operation, expected_code, expected_message) in [
+        (
+            Mode::MissingFile,
+            "GetObject",
+            "NoSuchKey",
+            "synthetic detail",
+        ),
+        (
+            Mode::ManifestFailure,
+            "GetQueryResults",
+            "InvalidRequestException",
+            "synthetic manifest detail",
+        ),
+    ] {
+        let (connection, state) = service(mode, None).await;
+        let error = connection
+            .query(SQL, &QueryOptions::default(), &QueryCancellation::new())
+            .await
+            .unwrap_err();
+        let Error::Result {
+            query_id,
+            reason: ResultError::Interrupted(QueryInterruption::RequestFailed { operation, .. }),
+        } = &error
+        else {
+            panic!("expected an interrupted transfer")
+        };
+        assert_eq!(query_id, "synthetic-query");
+        assert_eq!(*operation, expected_operation);
+        let response = error.binding_response().unwrap().unwrap();
+        let detail = response.as_object().unwrap()["Error"].as_object().unwrap();
+        assert_eq!(detail["Code"].as_string(), Some(expected_code));
+        assert_eq!(detail["Message"].as_string(), Some(expected_message));
+        assert_eq!(state.lock().unwrap().submissions.len(), 1);
     }
 }
 

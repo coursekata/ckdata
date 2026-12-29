@@ -71,11 +71,11 @@ impl From<ckdata::Error> for NativeFailure {
     fn from(error: ckdata::Error) -> Self {
         Self {
             sso_login: match &error {
-                ckdata::Error::SsoLoginRequired { target } => Some(target.clone()),
+                ckdata::Error::SsoLoginRequired { target, .. } => Some(target.clone()),
                 _ => None,
             },
             message: error.to_string(),
-            credentials_unavailable: matches!(error, ckdata::Error::CredentialsUnavailable),
+            credentials_unavailable: matches!(error, ckdata::Error::CredentialsUnavailable { .. }),
             login_disabled: false,
             cancellation: error.cancellation_status(),
             remote_may_be_running: error.remote_query_may_be_running(),
@@ -668,7 +668,8 @@ mod tests {
 
     #[test]
     fn native_authentication_failures_distinguish_login_from_unavailable_credentials() {
-        let unavailable = NativeFailure::from(ckdata::Error::CredentialsUnavailable);
+        let unavailable =
+            NativeFailure::from(ckdata::Error::CredentialsUnavailable { response: None });
         assert!(unavailable.credentials_unavailable);
         assert!(unavailable.sso_login.is_none());
 
@@ -679,6 +680,7 @@ mod tests {
         };
         let login = NativeFailure::from(ckdata::Error::SsoLoginRequired {
             target: target.clone(),
+            response: None,
         });
         assert!(!login.credentials_unavailable);
         assert_eq!(login.sso_login, Some(target));
@@ -689,6 +691,7 @@ mod tests {
         let error = ckdata::Error::SchemaRecovery {
             query_id: "original".into(),
             source: Box::new(ckdata::Error::QueryInterrupted {
+                response: None,
                 query_id: Some("recovery".into()),
                 reason: ckdata::QueryInterruption::Cancelled,
                 cancellation: ckdata::CancellationStatus::Unconfirmed,
