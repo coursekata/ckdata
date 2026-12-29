@@ -33,7 +33,8 @@ local_live_contract <- function(
     c(
       CKDATA_RUN_LIVE_TESTS = "true",
       CKDATA_TEST_DEPLOYMENT = path,
-      CKDATA_TEST_SEAT = "internal"
+      CKDATA_TEST_SEAT = "internal",
+      CKDATA_TEST_PROFILE = "synthetic-source"
     ),
     .local_envir = env
   )
@@ -95,13 +96,14 @@ test_that("live fixtures restore options, environment and managed state after co
   original <- rlang::env_get(lake_state, "con", default = NULL)
   tables <- lake_state$tables
   testthat::local_mocked_bindings(
-    dbConnect = function(...) {
+    dbConnect = function(drv, profile, ...) {
       expect_identical(getOption("ckdata.mode"), "explore")
       expect_identical(
         Sys.getenv("CKDATA_WORKGROUP"),
         "ck-datalake-tst-ckdata-internal"
       )
-      expect_identical(Sys.getenv("CKDATA_PROFILE"), "")
+      expect_identical(profile, "synthetic-source")
+      expect_identical(config_env("CKDATA_PROFILE"), profile)
       rlang::abort(
         "Synthetic pre-connection failure",
         class = "synthetic_connection_stop"
@@ -116,6 +118,21 @@ test_that("live fixtures restore options, environment and managed state after co
   expect_identical(Sys.getenv(names(variables)), variables)
   expect_identical(rlang::env_get(lake_state, "con", default = NULL), original)
   expect_identical(lake_state$tables, tables)
+})
+
+test_that("managed live connections ignore unrelated SSO settings", {
+  local_live_contract()
+  fixture <- local_native_connection()
+  withr::local_envvar(
+    CKDATA_SSO_ACCOUNT_ID = "111122223333",
+    CKDATA_SSO_ROLE_NAME = "OtherReader"
+  )
+  local_live_settings()
+  lake_con()
+  withr::defer(lake_disconnect())
+  selected <- tail(fixture$calls$connections, 1)[[1]]
+  expect_identical(selected$profile, "synthetic-source")
+  expect_length(selected$sso, 0L)
 })
 
 test_that("an identity mismatch closes the live fixture without submitting a query", {
